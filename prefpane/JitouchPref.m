@@ -14,6 +14,7 @@
 #import "MagicMouseTab.h"
 #import "RecognitionTab.h"
 #import <Carbon/Carbon.h>
+#import <unistd.h>
 
 @implementation JitouchPref
 
@@ -124,26 +125,6 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     return event;
 }
 
-- (void)removeJitouchFromLoginItems{
-    LSSharedFileListRef loginListRef = LSSharedFileListCreate(NULL, kLSSharedFileListSessionLoginItems, NULL);
-    if (loginListRef) {
-        // delete all shortcuts to jitouch in the login items
-        UInt32 seedValue;
-        NSArray *loginItemsArray = (NSArray *)LSSharedFileListCopySnapshot(loginListRef, &seedValue);
-        for (id item in loginItemsArray) {
-            LSSharedFileListItemRef itemRef = (LSSharedFileListItemRef)item;
-            CFURLRef thePath;
-            if (LSSharedFileListItemResolve(itemRef, 0, (CFURLRef*) &thePath, NULL) == noErr) {
-                NSRange range = [[(NSURL*)thePath path] rangeOfString:@"Jitouch"];
-                if (range.location != NSNotFound)
-                    LSSharedFileListItemRemove(loginListRef, itemRef);
-            }
-        }
-        [loginItemsArray release];
-        CFRelease(loginListRef);
-    }
-}
-
 - (NSString *)generateJitouchLaunchAgent {
     NSString *pathToUs = [[self bundle] bundlePath];
     NSString *home = NSHomeDirectory();
@@ -175,7 +156,9 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
 
 - (void)loadJitouchLaunchAgent {
     NSString *plistPath = [@"~/Library/LaunchAgents/com.jitouch.Jitouch.plist" stringByStandardizingPath];
-    NSArray *loadArgs = [NSArray arrayWithObjects:@"load",
+    NSString *domain = [NSString stringWithFormat:@"gui/%d", (int)getuid()];
+    NSArray *loadArgs = [NSArray arrayWithObjects:@"bootstrap",
+                         domain,
                          plistPath,
                          nil];
     NSTask *loadTask = [NSTask launchedTaskWithLaunchPath:@"/bin/launchctl" arguments:loadArgs];
@@ -184,7 +167,9 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
 
 - (void)unloadJitouchLaunchAgent {
     NSString *plistPath = [@"~/Library/LaunchAgents/com.jitouch.Jitouch.plist" stringByStandardizingPath];
-    NSArray *unloadArgs = [NSArray arrayWithObjects:@"unload",
+    NSString *domain = [NSString stringWithFormat:@"gui/%d", (int)getuid()];
+    NSArray *unloadArgs = [NSArray arrayWithObjects:@"bootout",
+                           domain,
                            plistPath,
                            nil];
     NSTask *unloadTask = [NSTask launchedTaskWithLaunchPath:@"/bin/launchctl" arguments:unloadArgs];
@@ -230,7 +215,6 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     }
 
     // in case an older Jitouch is still around
-    [self removeJitouchFromLoginItems];
     [self killAllJitouchs];
 
     [self loadJitouchLaunchAgent];
@@ -270,7 +254,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         [mainTabView selectTabViewItemAtIndex:tabIndex];
     } else {
         CFMutableDictionaryRef matchingDict = IOServiceNameMatching("AppleUSBMultitouchDriver");
-        io_registry_entry_t service = (io_registry_entry_t)IOServiceGetMatchingService(kIOMasterPortDefault, matchingDict);
+        io_registry_entry_t service = (io_registry_entry_t)IOServiceGetMatchingService(kIOMainPortDefault, matchingDict);
         if (service) {
             [mainTabView selectTabViewItemWithIdentifier:@"Trackpad"];
         } else {

@@ -12,6 +12,7 @@
 #import "CursorWindow.h"
 #import <Carbon/Carbon.h>
 #import <CoreFoundation/CFPreferences.h>
+#import <unistd.h>
 #import "SystemPreferences.h"
 
 CursorWindow *cursorWindow;
@@ -23,7 +24,9 @@ CGKeyCode keyMap[128]; // for dvorak support
 
 - (void)unloadJitouchLaunchAgent {
     NSString *plistPath = [@"~/Library/LaunchAgents/com.jitouch.Jitouch.plist" stringByStandardizingPath];
-    NSArray *unloadArgs = [NSArray arrayWithObjects:@"unload",
+    NSString *domain = [NSString stringWithFormat:@"gui/%d", (int)getuid()];
+    NSArray *unloadArgs = [NSArray arrayWithObjects:@"bootout",
+                           domain,
                            plistPath,
                            nil];
     NSTask *unloadTask = [NSTask launchedTaskWithLaunchPath:@"/bin/launchctl" arguments:unloadArgs];
@@ -53,8 +56,7 @@ CGKeyCode keyMap[128]; // for dvorak support
     theItem = [bar statusItemWithLength:NSVariableStatusItemLength];
     [theItem retain];
     [self updateIconImage];
-    [theItem setHighlightMode:YES];
-    [theItem setMenu:theMenu];
+    theItem.menu = theMenu;
 }
 
 - (void)hideIcon {
@@ -67,11 +69,11 @@ CGKeyCode keyMap[128]; // for dvorak support
     if (enAll) {
         NSImage *img = [NSImage imageNamed:@"logosmall"];
         [img setTemplate:YES];
-        [theItem setImage:img];
+        theItem.button.image = img;
     } else {
         NSImage *img = [NSImage imageNamed:@"logosmalloff"];
         [img setTemplate:YES];
-        [theItem setImage:img];
+        theItem.button.image = img;
     }
 }
 

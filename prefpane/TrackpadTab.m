@@ -704,7 +704,7 @@
 
     if ([newGesture isEqualToString:@"Four-Swipe-Left"] || [newGesture isEqualToString:@"Four-Swipe-Right"]) {
         CFMutableDictionaryRef matchingDict = IOServiceNameMatching("AppleUSBMultitouchDriver");
-        io_registry_entry_t service = (io_registry_entry_t)IOServiceGetMatchingService(kIOMasterPortDefault, matchingDict);
+        io_registry_entry_t service = (io_registry_entry_t)IOServiceGetMatchingService(kIOMainPortDefault, matchingDict);
         if (service) {
             CFDictionaryRef dict = IORegistryEntryCreateCFProperty(service, CFSTR("TrackpadUserPreferences"), kCFAllocatorDefault, 0);
             if (dict) {

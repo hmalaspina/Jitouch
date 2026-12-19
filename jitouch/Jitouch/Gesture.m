@@ -231,10 +231,10 @@ static void turnOffMagicMouse() {
 }
 
 static void turnOffCharacters() {
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    @autoreleasepool {
     [gestureWindow clear];
     [gestureWindow orderOut:nil];
-    [pool release];
+    }
     isTrackpadRecognizing = 0;
     isMouseRecognizing = 0;
 }
@@ -737,12 +737,12 @@ static void doCommand(NSString *gesture, int device) {
                     [keyUtil simulateKey:@"Q" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
                     CFSafeRelease(tmpRef);
                 } else {
-                    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                    @autoreleasepool {
                     NSDictionary *errorInfo;
                     NSAppleScript *appleScript = [[NSAppleScript alloc] initWithSource:@"tell application \"Finder\" to close every window"];
                     [appleScript executeAndReturnError:&errorInfo];
                     [appleScript release];
-                    [pool release];
+                    }
                 }
             } else if ([command isEqualToString:@"Hide"]) {
                 CFTypeRef tmpRef = nil;
@@ -791,11 +791,11 @@ static void doCommand(NSString *gesture, int device) {
             } else if ([command isEqualToString:@"Save"]) {
                 [keyUtil simulateKey:@"S" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
             } else if ([command isEqualToString:@"Launch Finder"]) {
-                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                @autoreleasepool {
                 [[NSWorkspace sharedWorkspace] launchApplication:@"Finder"];
-                [pool release];
+                }
             } else if ([command isEqualToString:@"Launch Browser"]) {
-                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                @autoreleasepool {
                 CFStringRef tmp = LSCopyDefaultHandlerForURLScheme(CFSTR("http"));
                 if (tmp) {
                     NSString *defaultBrowser = (NSString*)tmp;
@@ -809,7 +809,7 @@ static void doCommand(NSString *gesture, int device) {
                 } else {
                     [[NSWorkspace sharedWorkspace] launchApplication:@"Safari"];
                 }
-                [pool release];
+                }
             } else if ([command isEqualToString:@"Middle Click"]) {
                 CGEventRef eventRef;
 
@@ -838,9 +838,9 @@ static void doCommand(NSString *gesture, int device) {
             } else if ([command isEqualToString:@"Launchpad"]) {
                 CoreDockSendNotification(@"com.apple.launchpad.toggle");
             } else if ([command isEqualToString:@"Dashboard"]) {
-                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                @autoreleasepool {
                 [[NSWorkspace sharedWorkspace] launchApplication:@"Dashboard"];
-                [pool release];
+                }
             } else if ([command isEqualToString:@"Left Click"]) {
                 CGEventRef eventRef;
 
@@ -918,7 +918,7 @@ static void doCommand(NSString *gesture, int device) {
                 [keyUtil simulateSpecialKey:NX_KEYTYPE_BRIGHTNESS_DOWN];
             } else {
                 if ([commandDict objectForKey:@"OpenFilePath"]) {
-                    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                    @autoreleasepool {
                     NSString *openFilePath = [commandDict objectForKey:@"OpenFilePath"];
                     if ([[NSFileManager defaultManager] fileExistsAtPath:openFilePath]) {
                         NSString *extension = [openFilePath pathExtension];
@@ -939,11 +939,11 @@ static void doCommand(NSString *gesture, int device) {
                         [alert beginSheetModalForWindow:[(JitouchAppDelegate*)[NSApp delegate] window] completionHandler:nil]; //use non-modal
                         [alert release];
                     }
-                    [pool release];
+                    }
                 } else if ([commandDict objectForKey:@"OpenURL"]) {
-                    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                    @autoreleasepool {
                     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[commandDict objectForKey:@"OpenURL"]]];
-                    [pool release];
+                    }
                 }
             }
         } else {
@@ -2585,11 +2585,11 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
                     findTabGroup_lx = -99999;
                     if (selectSafariTab()) { // mouse is on Safari
                         cursorImageType = 2;
-                        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                        @autoreleasepool {
                         [cursorWindow display];
                         [cursorWindow setLevel:NSScreenSaverWindowLevel];
                         [cursorWindow makeKeyAndOrderFront:nil];
-                        [pool release];
+                        }
                         type = 1;
                         quickTabSwitching = 1;
                     }
@@ -2612,9 +2612,9 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
             }
             ret = tb + 1;
         } else if (type == 1) {
-            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+            @autoreleasepool {
             [cursorWindow orderOut:nil];
-            [pool release];
+            }
             type = 0;
             quickTabSwitching = 0;
 
@@ -2630,9 +2630,9 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
             }
         }
     } else if (type == 1) {
-        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        @autoreleasepool {
         [cursorWindow orderOut:nil];
-        [pool release];
+        }
         type = 0;
         quickTabSwitching = 0;
 
@@ -3242,13 +3242,13 @@ CFMutableArrayRef deviceList;
         }
 
         /*
-        io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault, matchingDict);
+        io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, matchingDict);
         if (service) {
             hasMagicMouse = YES;
         }
         */
 
-        IONotificationPortRef notificationObject = IONotificationPortCreate(kIOMasterPortDefault);
+        IONotificationPortRef notificationObject = IONotificationPortCreate(kIOMainPortDefault);
         CFRunLoopSourceRef notificationRunLoopSource = IONotificationPortGetRunLoopSource(notificationObject);
         CFRunLoopAddSource(CFRunLoopGetCurrent(), notificationRunLoopSource, kCFRunLoopDefaultMode);
 

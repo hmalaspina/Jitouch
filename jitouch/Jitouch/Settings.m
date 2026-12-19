@@ -16,7 +16,7 @@
 #define kKeyCode @"KeyCode"
 #define kEnable @"Enable"
 
-#define ADD_GESTURE(a, gesture, command) [a addObject:[NSDictionary dictionaryWithObjectsAndKeys:gesture, @"Gesture", command, @"Command", @YES, @"IsAction", @0, @"ModifierFlags", @0, @"KeyCode", [NSNumber numberWithInt:NSOnState], @"Enable", nil]];
+#define ADD_GESTURE(a, gesture, command) [a addObject:[NSDictionary dictionaryWithObjectsAndKeys:gesture, @"Gesture", command, @"Command", @YES, @"IsAction", @0, @"ModifierFlags", @0, @"KeyCode", [NSNumber numberWithInt:NSControlStateValueOn], @"Enable", nil]];
 
 NSMutableDictionary *settings;
 NSMutableDictionary *trackpadMap;
@@ -58,14 +58,14 @@ BOOL isPrefPane;
 static int notSynchronize;
 
 + (void)noteSettingsUpdated2 {
-    NSAutoreleasePool *autoreleasepool = [[NSAutoreleasePool alloc] init];
+    @autoreleasepool {
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"My Notification2"
                                                                    object: @"com.jitouch.Jitouch.PrefpaneTarget2"
                                                                  userInfo: @{
      @"enAll": [NSNumber numberWithInt:enAll]
      }
                                                        deliverImmediately: YES];
-    [autoreleasepool release];
+    }
 }
 
 
