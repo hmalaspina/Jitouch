@@ -37,6 +37,7 @@
 		A8D4973710918F7E005C3998 /* resize.png in Resources */ = {isa = PBXBuildFile; fileRef = A8D4973610918F7E005C3998 /* resize.png */; };
 		A8DB0A4A10842620000A2A08 /* logosmall.png in Resources */ = {isa = PBXBuildFile; fileRef = A8DB0A4910842620000A2A08 /* logosmall.png */; };
 		A8EB72071085318200563ED4 /* logosmalloff.png in Resources */ = {isa = PBXBuildFile; fileRef = A8EB72061085318200563ED4 /* logosmalloff.png */; };
+		F1A0B003262EBEA6002157DD /* PrefsWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = F1A0B002262EBEA6002157DD /* PrefsWindowController.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -86,6 +87,8 @@
 		A8EB72061085318200563ED4 /* logosmalloff.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = logosmalloff.png; path = ../logosmalloff.png; sourceTree = SOURCE_ROOT; };
 		D7730023274C86F000C49145 /* JitouchDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JitouchDebug.entitlements; sourceTree = "<group>"; };
 		D7AE605B274C7A8400FBD29A /* Jitouch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Jitouch.entitlements; sourceTree = "<group>"; };
+		F1A0B001262EBEA6002157DD /* PrefsWindowController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PrefsWindowController.h; sourceTree = "<group>"; };
+		F1A0B002262EBEA6002157DD /* PrefsWindowController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = PrefsWindowController.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +129,8 @@
 				A8D092A3113330360066C837 /* SizeHistory.m */,
 				A85024E5113B2D7600DC6EB3 /* KeyUtility.h */,
 				A85024E6113B2D7600DC6EB3 /* KeyUtility.m */,
+				F1A0B001262EBEA6002157DD /* PrefsWindowController.h */,
+				F1A0B002262EBEA6002157DD /* PrefsWindowController.m */,
 				7BFB3D23186118A3004A44B6 /* SystemPreferences.h */,
 				7BFB3D2418612568004A44B6 /* instructions */,
 			);
@@ -292,6 +297,7 @@
 				1B11012910EF486500FF904B /* GestureView.m in Sources */,
 				A8D092A4113330360066C837 /* SizeHistory.m in Sources */,
 				A85024E7113B2D7600DC6EB3 /* KeyUtility.m in Sources */,
+				F1A0B003262EBEA6002157DD /* PrefsWindowController.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

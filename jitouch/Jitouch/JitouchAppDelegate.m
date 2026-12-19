@@ -10,6 +10,7 @@
 #import "Settings.h"
 #import "Gesture.h"
 #import "CursorWindow.h"
+#import "PrefsWindowController.h"
 #import <Carbon/Carbon.h>
 #import <CoreFoundation/CFPreferences.h>
 #import <unistd.h>
@@ -78,22 +79,7 @@ CGKeyCode keyMap[128]; // for dvorak support
 }
 
 - (void)preferences:(id)sender  {
-    NSString *prefPath = [@"~/Library/PreferencePanes/Jitouch.prefPane" stringByExpandingTildeInPath];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:prefPath]) {
-        prefPath = @"/Library/PreferencePanes/Jitouch.prefPane";
-    }
-
-    if ([[NSFileManager defaultManager] fileExistsAtPath:prefPath]) {
-        [[NSWorkspace sharedWorkspace] openFile:prefPath];
-    } else {
-        NSAlert *alert = [[NSAlert alloc] init];
-        [alert setMessageText:@"Can't find the jitouch preference panel."];
-        [alert setInformativeText:@"Please reinstall jitouch."];
-        [alert setAlertStyle:NSAlertStyleWarning];
-        [NSApp activateIgnoringOtherApps:YES];
-        [alert runModal];
-        [alert release];
-    }
+    [[PrefsWindowController sharedController] showWindow:sender];
 }
 
 

@@ -20,6 +20,7 @@
 @property (assign) IBOutlet NSWindow *window;
 
 - (void)reload;
+- (void)refreshMenu;
 
 @end
 
