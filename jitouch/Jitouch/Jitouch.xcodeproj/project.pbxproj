@@ -10,6 +10,7 @@
 		1B11012910EF486500FF904B /* GestureView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B11012810EF486500FF904B /* GestureView.m */; };
 		1B20007810EE9AD800A75EEC /* GestureWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B20007710EE9AD800A75EEC /* GestureWindow.m */; };
 		1B4F3CC710AA45500062367C /* Settings.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B4F3CC610AA45500062367C /* Settings.m */; };
+		8286522BB2D242BABBDA7A7C /* PreferenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DBB1C3ADB544680B4D48C48 /* PreferenceStore.swift */; };
 		F1B12421B42C4871911B4B3D /* CommandResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF45693953F8473085CD72A4 /* CommandResolver.swift */; };
 		1B981CE410916F5400652C8F /* CursorWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B981CE310916F5400652C8F /* CursorWindow.m */; };
 		1B981CF11091713E00652C8F /* CursorView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B981CF01091713E00652C8F /* CursorView.m */; };
@@ -50,6 +51,7 @@
 		1B20007710EE9AD800A75EEC /* GestureWindow.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GestureWindow.m; sourceTree = "<group>"; };
 		1B4F3CC510AA45500062367C /* Settings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Settings.h; sourceTree = "<group>"; };
 		1B4F3CC610AA45500062367C /* Settings.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Settings.m; sourceTree = "<group>"; };
+		3DBB1C3ADB544680B4D48C48 /* PreferenceStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PreferenceStore.swift; sourceTree = "<group>"; };
 		EE3DCD6B31B89411A5FEA272 /* GestureDevice.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GestureDevice.h; sourceTree = "<group>"; };
 		DF45693953F8473085CD72A4 /* CommandResolver.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CommandResolver.swift; sourceTree = "<group>"; };
 		1B981CE210916F5400652C8F /* CursorWindow.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CursorWindow.h; sourceTree = "<group>"; };
@@ -119,6 +121,7 @@
 			children = (
 				1B4F3CC510AA45500062367C /* Settings.h */,
 				1B4F3CC610AA45500062367C /* Settings.m */,
+				3DBB1C3ADB544680B4D48C48 /* PreferenceStore.swift */,
 				EE3DCD6B31B89411A5FEA272 /* GestureDevice.h */,
 				DF45693953F8473085CD72A4 /* CommandResolver.swift */,
 				256AC3D80F4B6AC300CF3369 /* JitouchAppDelegate.h */,
@@ -304,6 +307,7 @@
 				1B981CE410916F5400652C8F /* CursorWindow.m in Sources */,
 				1B981CF11091713E00652C8F /* CursorView.m in Sources */,
 				1B4F3CC710AA45500062367C /* Settings.m in Sources */,
+				8286522BB2D242BABBDA7A7C /* PreferenceStore.swift in Sources */,
 				F1B12421B42C4871911B4B3D /* CommandResolver.swift in Sources */,
 				1B20007810EE9AD800A75EEC /* GestureWindow.m in Sources */,
 				1B11012910EF486500FF904B /* GestureView.m in Sources */,

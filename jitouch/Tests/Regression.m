@@ -19,7 +19,7 @@ static void testPreferences(void) {
     [Settings setKey:@"LogLevel" withInt:2];
     [Settings setKey:@"enAll" withInt:0];
     [Settings setKey:@"TrackpadCommands" with:@[]];
-    [Settings loadSettings2:settings];
+    [Settings publishSettings];
     assert(stvt == 9 && clickSpeed == 0.15f && charRegIndexRingDistance == 0.51f);
     assert(logLevel == 2 && !enAll && trackpadCommands.count == 0);
 
@@ -400,7 +400,7 @@ static void testMappingEdits(void) {
         @{@"Gesture":@"A", @"Command":@"Launch Finder", @"IsAction":@YES, @"Enable":@YES},
         @{@"Gesture":@"B", @"Command":@"Open", @"IsAction":@YES, @"Enable":@NO, @"OpenURL":@"https://example.org"}
     ]}]];
-    [Settings loadSettings2:settings];
+    [Settings publishSettings];
     TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
     NSTabView *tabs = [controller valueForKey:@"mainTabView"];
@@ -433,7 +433,7 @@ static void testFixedCommands(void) {
         NSString *key = mouse ? @"MagicMouseCommands" : @"TrackpadCommands";
         NSString *command = [name hasSuffix:@"Scroll"] ? @"Auto Scroll" : @"Move / Resize";
         [Settings setKey:key with:@[@{@"Application":@"All Applications", @"Gestures":@[]}]];
-        [Settings loadSettings2:settings];
+        [Settings publishSettings];
         [[controller valueForKey:@"mainTabView"] selectTabViewItemAtIndex:mouse ? 2 : 1];
         [controller refreshFromSettingsIncludingMappings:YES];
         NSOutlineView *outline = [controller valueForKey:mouse ? @"magicMouseOutlineView" : @"trackpadOutlineView"];
@@ -512,7 +512,7 @@ static void testOpenTargets(void) {
             @{@"Gesture": @"Test", @"Command": @"Open File...", @"Enable": @1, @"IsAction": @YES}
         ]}];
         [Settings setKey:keys[device] with:tree];
-        [Settings loadSettings2:settings];
+        [Settings publishSettings];
         [[controller valueForKey:@"mainTabView"] selectTabViewItemAtIndex:device + 1];
         [controller refreshFromSettingsIncludingMappings:YES];
         NSOutlineView *outline = [controller valueForKey:views[device]];
@@ -607,7 +607,7 @@ static void testResolutionRules(void) {
         @{@"Application":@"Word", @"Gestures":@[rule,
              @{@"Gesture":@"All Unassigned Gestures", @"Command":@"Catch", @"Enable":@YES}]}
     ];
-    [Settings loadSettings2:settings];
+    [Settings publishSettings];
     rule[@"Command"] = @"Changed";
     [rule release];
     assert([[[Settings mappingForDevice:TRACKPAD application:@"Microsoft Word" gesture:@"Tap"
@@ -624,11 +624,11 @@ static void testResolutionRules(void) {
 static void testConcurrentMappings(void) {
     BOOL needsApplication = YES;
     settings[@"TrackpadCommands"] = @[mappingTree(@"Global").firstObject];
-    [Settings loadSettings2:settings];
+    [Settings publishSettings];
     assert([[Settings globalCommandForGesture:@"Tap" device:TRACKPAD needsApplication:&needsApplication] isEqual:@"Global"]);
     assert(!needsApplication);
     settings[@"TrackpadCommands"] = mappingTree(@"First");
-    [Settings loadSettings2:settings];
+    [Settings publishSettings];
     assert(![Settings globalCommandForGesture:@"Tap" device:TRACKPAD needsApplication:&needsApplication]);
     assert(needsApplication);
     NSDictionary *old = [Settings mappingForDevice:TRACKPAD application:nil gesture:@"Tap" includeUnassigned:YES];
@@ -646,7 +646,7 @@ static void testConcurrentMappings(void) {
     }
     for (int i = 0; i < 1000; i++) @autoreleasepool {
         settings[@"TrackpadCommands"] = mappingTree(i % 2 ? @"Second" : @"First");
-        [Settings loadSettings2:settings];
+        [Settings publishSettings];
     }
     dispatch_group_wait(readers, DISPATCH_TIME_FOREVER);
     dispatch_release(readers);

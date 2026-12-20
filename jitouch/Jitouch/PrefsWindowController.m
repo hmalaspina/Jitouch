@@ -1464,7 +1464,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [self refreshFromSettingsIncludingMappings:YES];
         return NO;
     }
-    [Settings loadSettings2:settings];
+    [Settings publishSettings];
     return YES;
 }
 
@@ -2018,8 +2018,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (commands == nil)
         commands = [NSArray array];
 
-    // Guard: a duplicate name would overwrite the engine's map entry
-    // (loadSettings2: optimize: keys the maps by application name).
+    // The command resolver indexes rules by application name.
     for (NSDictionary *app in commands) {
         if ([[app objectForKey:@"Application"] isEqualToString:name])
             return; // silent abort

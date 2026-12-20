@@ -7,8 +7,6 @@
 
 #import <Cocoa/Cocoa.h>
 
-#define kCurrentRevision 26
-#define kAcceptableOldestRevision 13
 #ifndef JITOUCH_PREFERENCES_DOMAIN
 #define JITOUCH_PREFERENCES_DOMAIN "com.jitouch.Jitouch"
 #endif
@@ -68,6 +66,6 @@ extern NSString * const JTSettingsSaveFailed;
 
 + (BOOL)setKey:(NSString*)aKey with:(id)aValue;
 + (NSArray *)defaultCommandsForDevice:(int)device;
-+ (void)loadSettings2:(NSDictionary*)newSettings;
++ (void)publishSettings;
 
 @end
