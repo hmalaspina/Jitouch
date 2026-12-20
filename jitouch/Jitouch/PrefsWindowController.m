@@ -570,6 +570,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
+- (void)dealloc {
+    [deviceControls release];
+    [super dealloc];
+}
+
 - (void)loadWindow {
     NSRect contentRect = NSMakeRect(0, 0, 796, 580 + kAccessibilityRowHeight);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect
@@ -616,6 +621,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     [self buildGeneralTab:generalView];
 
+    deviceControls = [[NSMutableDictionary alloc] init];
     // Device tabs (Phase B/C3): config trees fed by the Settings globals.
     // Gesture rows are editable (Command popup, Enable switch).
     // C4a/C4b/C5a/C5c: each tab also gets a bottom button bar with "+" (add
@@ -853,6 +859,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSButton *apply = [alert addButtonWithTitle:@"Apply"];
     [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
     [alert addButtonWithTitle:@"Start Over"];
+    [alert addButtonWithTitle:@"Use Default"];
     NSTextField *guide = [NSTextField wrappingLabelWithString:@""];
     guide.frame = NSMakeRect(0, 0, 320, 52);
     guide.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
@@ -889,7 +896,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         response = [alert runModal];
         [timer invalidate];
         JTEndFingerSpacingCalibration();
-        if (response == NSAlertFirstButtonReturn && threshold > 0) {
+        if (response == NSAlertThirdButtonReturn + 1) {
+            sdFingerSpacing.floatValue = 0.33f;
+            [self change:sdFingerSpacing];
+        } else if (response == NSAlertFirstButtonReturn && threshold > 0) {
             sdFingerSpacing.floatValue = threshold;
             [self change:sdFingerSpacing];
         }
@@ -897,6 +907,88 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 #pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
+
+- (NSButton *)addDeviceCheckbox:(NSString *)title key:(NSString *)key inCard:(NSView *)card x:(CGFloat)x y:(CGFloat)y {
+    NSButton *button = [NSButton checkboxWithTitle:title target:self action:@selector(changeDeviceOption:)];
+    [button sizeToFit];
+    [button setFrameOrigin:NSMakePoint(x, round(y - NSHeight(button.frame) / 2))];
+    button.identifier = key;
+    [card addSubview:button];
+    deviceControls[key] = button;
+    return button;
+}
+
+- (void)addDevicePopup:(NSArray *)titles label:(NSString *)label key:(NSString *)key inCard:(NSView *)card y:(CGFloat)y {
+    NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:
+        NSMakeRect(NSWidth(card.bounds) - kRowInset - 144, y - 13, 144, 26) pullsDown:NO] autorelease];
+    [popup addItemsWithTitles:titles];
+    popup.identifier = key;
+    popup.accessibilityLabel = label;
+    popup.autoresizingMask = NSViewMinXMargin;
+    popup.target = self;
+    popup.action = @selector(changeDeviceOption:);
+    [card addSubview:popup];
+    deviceControls[key] = popup;
+}
+
+- (void)addDeviceOptions:(int)device aboveScroll:(NSScrollView *)scroll inView:(NSView *)view {
+    NSRect frame = scroll.frame;
+    CGFloat height = device == CHARRECOGNITION ? 84 : 42;
+    NSView *card = PrefsCardView(NSMakeRect(NSMinX(frame), NSMaxY(frame) - height, NSWidth(frame), height));
+    card.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    [view addSubview:card];
+    frame.size.height -= height + 10;
+    scroll.frame = frame;
+    if (device == CHARRECOGNITION) {
+        [self addDeviceCheckbox:@"Trackpad" key:@"enCharRegTP" inCard:card x:kRowInset y:63];
+        NSButton *one = [self addDeviceCheckbox:@"One finger" key:@"enOneDrawing" inCard:card x:144 y:63];
+        one.toolTip = @"Rest your index finger on the trackpad, tap with your ring finger, then draw with your index finger.";
+        [self addDeviceCheckbox:@"Two fingers" key:@"enTwoDrawing" inCard:card x:264 y:63];
+        [card addSubview:PrefsRowSeparator(NSMakeRect(kRowInset, 42, NSWidth(card.bounds) - 2*kRowInset, 1))];
+        [self addDeviceCheckbox:@"Mouse" key:@"enCharRegMM" inCard:card x:kRowInset y:21];
+        [self addDevicePopup:@[@"Middle button", @"Right button"] label:@"Mouse button for drawing"
+                         key:@"charRegMouseButton" inCard:card y:21];
+    } else {
+        BOOL mouse = device == MAGICMOUSE;
+        [self addDeviceCheckbox:mouse ? @"Enable Magic Mouse gestures" : @"Enable trackpad gestures"
+                            key:mouse ? @"enMMAll" : @"enTPAll" inCard:card x:kRowInset y:21];
+        [self addDevicePopup:@[@"Right-handed", @"Left-handed"] label:@"Handedness"
+                         key:mouse ? @"MMHanded" : @"Handed" inCard:card y:21];
+    }
+}
+
+- (void)syncDeviceOptions {
+    for (NSString *key in deviceControls) {
+        NSButton *control = deviceControls[key];
+        BOOL enabled = [settings[key] boolValue];
+        if ([control isKindOfClass:NSPopUpButton.class])
+            [(NSPopUpButton *)control selectItemAtIndex:enabled ? 1 : 0];
+        else
+            control.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    [deviceControls[@"Handed"] setEnabled:enTPAll];
+    [deviceControls[@"MMHanded"] setEnabled:enMMAll];
+    [deviceControls[@"charRegMouseButton"] setEnabled:enCharRegMM];
+    [deviceControls[@"enOneDrawing"] setEnabled:enCharRegTP];
+    [deviceControls[@"enTwoDrawing"] setEnabled:enCharRegTP];
+    swCharRegTP.state = enCharRegTP ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)changeDeviceOption:(NSButton *)control {
+    NSString *key = control.identifier;
+    if (deviceControls[key] != control) return;
+    BOOL on = [control isKindOfClass:NSPopUpButton.class] ? [(NSPopUpButton *)control indexOfSelectedItem] == 1
+                                                         : control.state == NSControlStateValueOn;
+    // Keep at least one drawing mode available when the trackpad is enabled.
+    if (!on && [key isEqual:@"enOneDrawing"] && !enTwoDrawing)
+        [Settings setKey:@"enTwoDrawing" withInt:1];
+    if (!on && [key isEqual:@"enTwoDrawing"] && !enOneDrawing)
+        [Settings setKey:@"enOneDrawing" withInt:1];
+    [Settings setKey:key withInt:on];
+    [Settings loadSettings2:settings];
+    turnOffGestures();
+    [self syncDeviceOptions];
+}
 
 // Adds a tab with an NSOutlineView (2 levels: applications -> gestures).
 // Application rows summarize how many of their gestures are active.
@@ -969,6 +1061,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     outline.style = NSTableViewStyleFullWidth;
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
+    [self addDeviceOptions:device aboveScroll:scroll inView:view];
 
     // C4a/C4b/C5a/C5c: bottom button bar ("+" add mapping, "−" remove
     // mapping/app rule, "+ App" add application rule, "Defaults" restore
@@ -2266,7 +2359,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [swShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
     [sdClickSpeed setFloatValue:0.5f - clickSpeed];
     [sdSensitivity setFloatValue:stvt];
-    [swCharRegTP setState:enCharRegTP ? NSControlStateValueOn : NSControlStateValueOff];
+    [self syncDeviceOptions];
     [sdFingerSpacing setFloatValue:charRegIndexRingDistance];
     [loggingMode selectItemWithTag:logLevel];
     [self updateEnabledState];
@@ -2303,6 +2396,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     } else if (sender == swCharRegTP) {
         enCharRegTP = ([sender state] == NSControlStateValueOn) ? 1 : 0;
         [Settings setKey:@"enCharRegTP" withInt:enCharRegTP];
+        if (!enCharRegTP) turnOffGestures();
+        [self syncDeviceOptions];
     } else if (sender == sdFingerSpacing) {
         charRegIndexRingDistance = [sender floatValue];
         [Settings setKey:@"charRegIndexRingDistance" with:@((float)charRegIndexRingDistance)];

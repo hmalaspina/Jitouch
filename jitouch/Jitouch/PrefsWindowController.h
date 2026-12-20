@@ -21,6 +21,7 @@
     NSSwitch *swCharRegTP;
     NSSlider *sdFingerSpacing;
     NSPopUpButton *loggingMode;
+    NSMutableDictionary *deviceControls; // preference key → control
 
     // Device tabs (Phase B/C3): config trees. Gesture rows are editable
     // (Command popup, Enable switch); app rows are read-only indicators.

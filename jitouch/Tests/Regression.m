@@ -275,6 +275,41 @@ static void selectCommand(NSOutlineView *outline, NSString *title) {
 }
 @end
 
+static void setDeviceControl(NSControl *control, int value) {
+    if ([control isKindOfClass:NSPopUpButton.class])
+        [(NSPopUpButton *)control selectItemAtIndex:value];
+    else
+        [(NSButton *)control setState:value];
+    assert([control sendAction:control.action to:control.target]);
+}
+
+static void testDeviceControls(void) {
+    PrefsWindowController *controller = [PrefsWindowController sharedController];
+    [controller refreshFromSettingsIncludingMappings:YES];
+    NSDictionary *controls = [controller valueForKey:@"deviceControls"];
+    setDeviceControl(controls[@"Handed"], 1);
+    setDeviceControl(controls[@"enTPAll"], 0);
+    assert(!enTPAll && enMMAll && enHanded && ![controls[@"Handed"] isEnabled]);
+    setDeviceControl(controls[@"enTPAll"], 1);
+    setDeviceControl(controls[@"MMHanded"], 1);
+    setDeviceControl(controls[@"enMMAll"], 0);
+    assert(enTPAll && !enMMAll && enMMHanded);
+    setDeviceControl(controls[@"enMMAll"], 1);
+    setDeviceControl(controls[@"enCharRegMM"], 1);
+    assert([controls[@"charRegMouseButton"] isEnabled]);
+    setDeviceControl(controls[@"charRegMouseButton"], 1);
+    setDeviceControl(controls[@"enCharRegTP"], 1);
+    assert([[controller valueForKey:@"swCharRegTP"] intValue]);
+    setDeviceControl(controls[@"enTwoDrawing"], 0);
+    [Settings loadSettings];
+    assert(enCharRegTP && enCharRegMM && charRegMouseButton && enOneDrawing && !enTwoDrawing);
+    assert(enTPAll && enHanded && enMMAll && enMMHanded);
+    setDeviceControl(controls[@"enCharRegMM"], 0);
+    setDeviceControl(controls[@"enOneDrawing"], 0);
+    assert(!enOneDrawing && enTwoDrawing && !enCharRegMM);
+    puts("PASS device controls: independent switches, handedness, drawing modes and mouse button");
+}
+
 static void testFixedCommands(void) {
     TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
@@ -522,6 +557,7 @@ int main(void) {
         testOpenTargets();
         testFixedCommands();
         testCalibration();
+        testDeviceControls();
         testConcurrentMappings();
         testWindows();
         testFrames();
