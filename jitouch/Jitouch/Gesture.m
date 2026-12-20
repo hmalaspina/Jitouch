@@ -68,6 +68,20 @@ static const int magicTrackpadFamilyIDs[] = {
 #define DEBUG FALSE
 #endif
 
+// macOS 27 port: AX mutation calls (AXUIElementSetAttributeValue /
+// AXUIElementPerformAction) targeting one of OUR OWN windows are processed
+// synchronously in-process, which runs AppKit window code (e.g.
+// -[NSWindow _setFrameCommon:]) on this background thread and traps
+// (EXC_BREAKPOINT) on macOS 27 — same bug family as the activateWindowAtPosition
+// guard (c3d116a). The helpers below skip own-process elements: the command
+// becomes a silent no-op when the gesture happens over our own UI (prefs
+// window, HUD) instead of crashing.
+static BOOL isOwnProcessElement(CFTypeRef ref) {
+    if (!ref) return NO;
+    pid_t pid = 0;
+    return (AXUIElementGetPid((AXUIElementRef)ref, &pid) == kAXErrorSuccess && pid == getpid());
+}
+
 @implementation Gesture
 
 // Based on the code at http://steike.com/code/multitouch
@@ -333,6 +347,10 @@ static void getWindowSize(CFTypeRef winRef, CGFloat *w, CGFloat *h) {
 }
 
 static void setWindowPos(CFTypeRef window, CGFloat x, CGFloat y) {
+    // macOS 27 port: silent no-op on our own windows (see isOwnProcessElement).
+    // Leaf guard for AXPosition: covers maximizeWindow and the Move path
+    // (setWindowPos2), whatever the element provenance.
+    if (isOwnProcessElement(window)) return;
     CGPoint t1 = CGPointMake(x, y);
     CFTypeRef newLocRef = AXValueCreate(kAXValueCGPointType, (void *)&t1);
     if (newLocRef) {
@@ -343,6 +361,11 @@ static void setWindowPos(CFTypeRef window, CGFloat x, CGFloat y) {
 }
 
 static int setWindowSize(CFTypeRef window, CGFloat w, CGFloat h) {
+    // macOS 27 port: silent no-op on our own windows (see isOwnProcessElement).
+    // Leaf guard for AXSize: covers maximizeWindow and the Resize path
+    // (setWindowSize2). Returns 0 (failure) so callers abort the move/resize
+    // mode cleanly instead of looping on a no-op.
+    if (isOwnProcessElement(window)) return 0;
     CGSize t2 = CGSizeMake(w, h);
     CFTypeRef newSizeRef = AXValueCreate(kAXValueCGSizeType, (void *)&t2);
     if (newSizeRef) {
@@ -365,6 +388,12 @@ static int setWindowSize2(CFTypeRef window, CGFloat x, CGFloat y, CGFloat baseX,
 static void maximizeForemostWindow() {
     CFTypeRef winRef = getForemostApp();
     if (winRef) {
+        // macOS 27 port: skip our own windows before pressing the zoom button
+        // (silent no-op, see isOwnProcessElement).
+        if (isOwnProcessElement(winRef)) {
+            CFRelease(winRef);
+            return;
+        }
         CFTypeRef zoomButton;
         if (AXUIElementCopyAttributeValue(winRef, kAXZoomButtonAttribute, &zoomButton) == kAXErrorSuccess) {
             AXUIElementPerformAction(zoomButton, kAXPressAction);
@@ -376,6 +405,12 @@ static void maximizeForemostWindow() {
 static void minimizeForemostWindow() {
     CFTypeRef winRef = getForemostApp();
     if (winRef) {
+        // macOS 27 port: skip our own windows before pressing the minimize
+        // button (silent no-op, see isOwnProcessElement).
+        if (isOwnProcessElement(winRef)) {
+            CFRelease(winRef);
+            return;
+        }
         CFTypeRef minButton;
         if (AXUIElementCopyAttributeValue(winRef, kAXMinimizeButtonAttribute, &minButton) == kAXErrorSuccess) {
             AXUIElementPerformAction(minButton, kAXPressAction);
@@ -386,6 +421,12 @@ static void minimizeForemostWindow() {
 }
 static void maximizeWindow(CFTypeRef window, int pos) {
     if (!window) return;
+    // macOS 27 port: silent no-op when the target is one of our own windows
+    // (e.g. the prefs window frontmost while gesturing) — see
+    // isOwnProcessElement. The argument may be an AXApplication or an AXWindow;
+    // AXUIElementGetPid works on both. Also covers the direct
+    // setWindowPos/setWindowSize calls below.
+    if (isOwnProcessElement(window)) return;
 
     NSArray *screens = [NSScreen screens];
     CGEventRef ourEvent = CGEventCreate(NULL);
