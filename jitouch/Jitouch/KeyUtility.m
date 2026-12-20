@@ -75,6 +75,29 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
     CFRelease(keyUp);
 }
 
+// C6a: physical-key variant of simulateKeyCode: — identical except the key
+// code is posted RAW, without the a[] layout remap. The a[] table exists for
+// the QWERTY-centric ACTION commands (simulateKey:); captured shortcuts store
+// raw key codes and must reproduce the physical keys pressed (on AZERTY the
+// remap inverted a/q and z/w). simulateKeyCode: itself is unchanged.
+- (void)simulatePhysicalKeyCode:(CGKeyCode)code ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd {
+    CGEventFlags flags = 0;
+    if (shft) flags |= kCGEventFlagMaskShift;
+    if (ctrl) flags |= kCGEventFlagMaskControl;
+    if (alt)  flags |= kCGEventFlagMaskAlternate;
+    if (cmd)  flags |= kCGEventFlagMaskCommand;
+
+    CGEventRef keyDown = CGEventCreateKeyboardEvent(NULL, code, true);
+    CGEventSetFlags(keyDown, flags);
+    CGEventPost(kCGSessionEventTap, keyDown);
+    CFRelease(keyDown);
+
+    CGEventRef keyUp = CGEventCreateKeyboardEvent(NULL, code, false);
+    CGEventSetFlags(keyUp, flags);
+    CGEventPost(kCGSessionEventTap, keyUp);
+    CFRelease(keyUp);
+}
+
 - (void) simulateKey:(NSString *)key ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd {
     CGKeyCode km = [(NSNumber *)[keyMap objectForKey:key] unsignedIntValue];
     [self simulateKeyCode:km ShftDown:shft CtrlDown:ctrl AltDown:alt CmdDown:cmd];

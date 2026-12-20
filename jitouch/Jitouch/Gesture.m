@@ -966,14 +966,16 @@ static void doCommand(NSString *gesture, int device) {
                 tmpRef = activateWindowAtPosition(x, y);
 
             NSUInteger modifierFlags = [[commandDict objectForKey:@"ModifierFlags"] unsignedIntegerValue];
-            if (logLevel >= LOG_LEVEL_DEBUG) NSLog(@"Key \"%@%@%@%@%@\" for application \"%@\"",
-                                                   (modifierFlags & kCGEventFlagMaskShift)? @"⇧" : @"",
-                                                   (modifierFlags & kCGEventFlagMaskControl)? @"⌃" : @"",
-                                                   (modifierFlags & kCGEventFlagMaskAlternate)? @"⌥ " : @"",
-                                                   (modifierFlags & kCGEventFlagMaskCommand)? @"⌘ " : @"",
-                                                   [KeyUtility codeToChar:(CGKeyCode)[[commandDict objectForKey:@"KeyCode"] unsignedIntValue]],
+            // C6a: log the stored Command string — it is the layout-aware
+            // capture display string (modifiers included), whereas codeToChar:
+            // is QWERTY-centric and would misreport raw key codes on non-US
+            // layouts.
+            if (logLevel >= LOG_LEVEL_DEBUG) NSLog(@"Key \"%@\" for application \"%@\"",
+                                                   [commandDict objectForKey:@"Command"],
                                                    application);
-            [keyUtil simulateKeyCode:[[commandDict objectForKey:@"KeyCode"] unsignedShortValue]
+            // C6a: captured shortcuts store RAW key codes (physical keys) —
+            // post them without the a[] layout remap used by action commands.
+            [keyUtil simulatePhysicalKeyCode:[[commandDict objectForKey:@"KeyCode"] unsignedShortValue]
                             ShftDown:(modifierFlags & kCGEventFlagMaskShift) != 0
                             CtrlDown:(modifierFlags & kCGEventFlagMaskControl) != 0
                              AltDown:(modifierFlags & kCGEventFlagMaskAlternate) != 0

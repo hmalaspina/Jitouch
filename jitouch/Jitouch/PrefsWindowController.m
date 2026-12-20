@@ -16,6 +16,7 @@
 #import "GestureCatalog.h"
 #import "Gesture.h"
 #import "JitouchAppDelegate.h"
+#import "KeyUtility.h" // C6a: codeToChar: fallback for the shortcut display string
 
 // Slider ranges replicated from prefpane/Base.lproj/JitouchPref.xib
 #define kClickSpeedSliderMin    0.1f    // XIB: min 0.1, max 0.4, 11 tick marks
@@ -30,6 +31,180 @@
 // "−" remove mapping).
 #define kDeviceBarHeight 32.0f
 #define kDeviceBarGap    8.0f
+
+#pragma mark - Shortcut capture field (C6a, private to this file)
+
+// NSTextField subclass that captures a keyboard shortcut through the
+// responder chain — NO event tap: the prefpane's global CGEventTap
+// (KeyTextView becomeFirstResponder) is deliberately NOT reproduced here,
+// because in the app it could interfere with the gesture engine's own taps.
+// The field becomes first responder when the capture panel opens and captures
+// keys via keyDown: (plain keys) and performKeyEquivalent: (modified combos,
+// which AppKit dispatches as key equivalents BEFORE keyDown: — the classic
+// shortcut-recorder pattern). flagsChanged: live-displays the modifiers
+// currently held. Modifier-only presses are ignored; any other key records
+// keyCode + device-independent modifierFlags and displays the capture string
+// in the prefpane format (prefpane/KeyTextView.m handleEventKeyCode:flags:).
+@interface ShortcutCaptureField : NSTextField {
+    unsigned short capturedKeyCode;
+    NSUInteger capturedModifierFlags;
+    BOOL hasCapture;
+    NSString *capturedDisplayString; // retained; restored when modifiers are released
+}
+@property (nonatomic, readonly) unsigned short capturedKeyCode;
+@property (nonatomic, readonly) NSUInteger capturedModifierFlags;
+@property (nonatomic, readonly) BOOL hasCapture;
+@end
+
+@implementation ShortcutCaptureField
+
+@synthesize capturedKeyCode, capturedModifierFlags, hasCapture;
+
+- (id)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self setEditable:NO];
+        [self setSelectable:NO];
+        [self setBezeled:YES];
+        [self setDrawsBackground:YES];
+        [self setAlignment:NSTextAlignmentCenter];
+        [self setFont:[NSFont systemFontOfSize:17]];
+        [self setTextColor:[NSColor secondaryLabelColor]];
+        [self setStringValue:@"Press keys…"]; // placeholder while empty
+    }
+    return self;
+}
+
+// Non-editable fields normally refuse first responder; the capture field must
+// receive keyDown: events, so force it.
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+// Common capture logic, shared by keyDown: and performKeyEquivalent:.
+// Modifier-only presses are ignored (defensive: they normally arrive as
+// flagsChanged:, not keyDown:). KeyCodes 54...62 are the left/right Command,
+// Shift, CapsLock, Option and Control keys; 63 is fn.
+- (void)captureKeyEvent:(NSEvent *)event {
+    unsigned short keyCode = [event keyCode];
+    if (keyCode >= 54 && keyCode <= 63)
+        return;
+    capturedKeyCode = keyCode;
+    capturedModifierFlags = [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    hasCapture = YES;
+    NSString *display = [self displayStringForEvent:event];
+    [capturedDisplayString release];
+    capturedDisplayString = [display retain];
+    [self setTextColor:[NSColor labelColor]];
+    [self setStringValue:display];
+}
+
+// Plain keys (no modifiers) arrive here directly.
+- (void)keyDown:(NSEvent *)event {
+    [self captureKeyEvent:event];
+}
+
+// Modified combos are dispatched as key equivalents BEFORE keyDown: (the
+// classic shortcut-recorder problem — MASShortcut & co. override exactly
+// this). Capture modified keyDowns here and consume them: combos like Cmd+T
+// are captured, and Cmd-W / Cmd-Q never reach the menu while the field has
+// focus (cancellation is then by clicking Cancel only — see the panel
+// comment). Plain keys fall through to keyDown:.
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSUInteger flags = [event modifierFlags] & (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand);
+    if ([event type] == NSEventTypeKeyDown && flags != 0) {
+        [self captureKeyEvent:event];
+        return YES; // consumed: the window and the menu never see it
+    }
+    return [super performKeyEquivalent:event];
+}
+
+// Live display of the modifiers currently held (prefpane order ⌃ ⌥ ⇧ ⌘).
+// Never sets hasCapture: a modifier alone is not a valid shortcut — only a
+// real key capture does. When no modifier is held, restores the captured
+// string (or the placeholder if nothing was captured yet).
+- (void)flagsChanged:(NSEvent *)event {
+    NSUInteger flags = [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    NSMutableString *modifiers = [NSMutableString string];
+    if (flags & NSEventModifierFlagControl) [modifiers appendString:@"⌃"];
+    if (flags & NSEventModifierFlagOption)  [modifiers appendString:@"⌥"];
+    if (flags & NSEventModifierFlagShift)   [modifiers appendString:@"⇧"];
+    if (flags & NSEventModifierFlagCommand) [modifiers appendString:@"⌘"];
+    if ([modifiers length] > 0) {
+        [self setTextColor:[NSColor labelColor]];
+        [self setStringValue:modifiers];
+    } else if (hasCapture) {
+        [self setTextColor:[NSColor labelColor]];
+        [self setStringValue:capturedDisplayString];
+    } else {
+        [self setTextColor:[NSColor secondaryLabelColor]];
+        [self setStringValue:@"Press keys…"];
+    }
+}
+
+- (void)dealloc {
+    [capturedDisplayString release];
+    [super dealloc];
+}
+
+// Builds the capture string in the prefpane format: modifiers in the order
+// ⌃ ⌥ ⇧ ⌘ (Control, Option, Shift, Command), then the special key name by
+// keyCode (arrows, return, tab, ...), or the key's character for normal keys.
+// The character comes from the event (charactersIgnoringModifiers: layout-
+// aware, the modern equivalent of the prefpane's UCKeyTranslate — KeyUtility's
+// codeToChar: is US-layout-hardcoded with a numeric fallback, so it is only
+// the last-resort fallback here), capitalized like the prefpane.
+- (NSString *)displayStringForEvent:(NSEvent *)event {
+    NSMutableString *display = [NSMutableString string];
+    NSUInteger flags = capturedModifierFlags;
+    if (flags & NSEventModifierFlagControl) [display appendString:@"⌃"];
+    if (flags & NSEventModifierFlagOption)  [display appendString:@"⌥"];
+    if (flags & NSEventModifierFlagShift)   [display appendString:@"⇧"];
+    if (flags & NSEventModifierFlagCommand) [display appendString:@"⌘"];
+
+    NSString *key = nil;
+    switch (capturedKeyCode) {
+        case 123: key = @"←"; break; // left arrow
+        case 124: key = @"→"; break; // right arrow
+        case 125: key = @"↓"; break; // down arrow
+        case 126: key = @"↑"; break; // up arrow
+        case 36:  key = @"↩"; break; // return
+        case 48:  key = @"⇥"; break; // tab
+        case 49:  key = @"Space"; break;
+        case 51:  key = @"⌫"; break; // delete (backspace)
+        case 53:  key = @"⎋"; break; // escape
+        case 117: key = @"⌦"; break; // forward delete
+        case 76:  key = @"⌅"; break; // enter (keypad)
+        case 116: key = @"Page Up"; break;
+        case 121: key = @"Page Down"; break;
+        case 115: key = @"Home"; break;
+        case 119: key = @"End"; break;
+        case 122: key = @"F1"; break;
+        case 120: key = @"F2"; break;
+        case 99:  key = @"F3"; break;
+        case 118: key = @"F4"; break;
+        case 96:  key = @"F5"; break;
+        case 97:  key = @"F6"; break;
+        case 98:  key = @"F7"; break;
+        case 100: key = @"F8"; break;
+        case 101: key = @"F9"; break;
+        case 109: key = @"F10"; break;
+        case 103: key = @"F11"; break;
+        case 111: key = @"F12"; break;
+        default: break;
+    }
+    if (key == nil) {
+        NSString *characters = [event charactersIgnoringModifiers];
+        if ([characters length] > 0)
+            key = [characters capitalizedString];
+        else
+            key = [KeyUtility codeToChar:capturedKeyCode]; // last-resort fallback
+    }
+    [display appendString:key];
+    return display;
+}
+
+@end
 
 @implementation PrefsWindowController
 
@@ -265,6 +440,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
     [commandMenu addItem:[NSMenuItem separatorItem]];
     [commandMenu addItemWithTitle:@"-" action:NULL keyEquivalent:@""];
+    // C6a: keyboard shortcut capture entry, handled in setObjectValue:.
+    // The menu tail is now: separator, "-", separator, "Shortcut…" — dynamic
+    // shortcut display items are inserted just before this tail (see
+    // objectValueForTableColumn:).
+    [commandMenu addItem:[NSMenuItem separatorItem]];
+    [commandMenu addItemWithTitle:@"Shortcut…" action:NULL keyEquivalent:@""];
     [commandCell setMenu:commandMenu];
     [commandCol setDataCell:commandCell];
     [commandCol setEditable:YES];
@@ -444,6 +625,29 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         if (menu == nil)
             return nil;
         NSString *command = [item objectForKey:@"Command"];
+        // C6a: shortcut rows (IsAction == NO) display their capture string,
+        // which is not a builtin command. Make sure the menu has an item
+        // titled with it, inserted just before the trailing group
+        // (separator, "-", separator, "Shortcut…"). Dynamic items carry their
+        // combo in representedObject — both the marker distinguishing them
+        // from builtin items and the data re-applied when clicked (see
+        // setObjectValue:). Intra-session accumulation is accepted: the menu
+        // doubles as a clickable history of known combos.
+        NSNumber *isAction = [item objectForKey:@"IsAction"];
+        if (isAction != nil && ![isAction boolValue] && [command length] > 0 &&
+            [menu indexOfItemWithTitle:command] < 0) {
+            NSInteger insertIndex = [menu numberOfItems] - 4; // before the tail group
+            if (insertIndex < 0)
+                insertIndex = [menu numberOfItems];
+            [menu insertItemWithTitle:command action:NULL keyEquivalent:@"" atIndex:insertIndex];
+            // Marker + data for the safe-click path in setObjectValue:.
+            NSMutableDictionary *shortcutInfo = [NSMutableDictionary dictionaryWithObject:command forKey:@"Command"];
+            NSNumber *flags = [item objectForKey:@"ModifierFlags"];
+            NSNumber *keyCode = [item objectForKey:@"KeyCode"];
+            if (flags != nil)   [shortcutInfo setObject:flags forKey:@"ModifierFlags"];
+            if (keyCode != nil) [shortcutInfo setObject:keyCode forKey:@"KeyCode"];
+            [[menu itemAtIndex:insertIndex] setRepresentedObject:shortcutInfo];
+        }
         NSInteger index = [command length] ? [menu indexOfItemWithTitle:command] : -1;
         if (index < 0)
             index = [menu indexOfItemWithTitle:@"-"]; // unset/unknown command -> "-" (prefpane behavior)
@@ -581,17 +785,28 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     // Resolve the new value.
     id newValue = object;
+    // C6a: set when the user picked "Shortcut…" and the capture panel saved.
+    BOOL wantsShortcut = NO;
+    NSString *shortcutDisplay = nil;
+    NSUInteger shortcutFlags = 0;
+    unsigned short shortcutKeyCode = 0;
     if (isCommand) {
         // The popup cell reports the selected item's INDEX (NSNumber);
         // map it back to the command title through the column's menu.
         NSString *title = nil;
+        NSDictionary *shortcutInfo = nil;
         if ([object isKindOfClass:[NSNumber class]]) {
             NSMenu *menu = [[tableColumn dataCell] menu];
             NSInteger index = [object integerValue];
             if (index >= 0 && index < [menu numberOfItems]) {
                 NSMenuItem *menuItem = [menu itemAtIndex:index];
-                if (![menuItem isSeparatorItem])
+                if (![menuItem isSeparatorItem]) {
                     title = [menuItem title];
+                    // C6a fix: dynamic shortcut items carry their combo in
+                    // representedObject (marker + data).
+                    if ([[menuItem representedObject] isKindOfClass:[NSDictionary class]])
+                        shortcutInfo = [menuItem representedObject];
+                }
             }
         } else if ([object isKindOfClass:[NSString class]]) {
             title = object;
@@ -601,6 +816,30 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         if ([title length] == 0)
             title = @"-";
         newValue = title;
+        // C6a fix: clicking a dynamic shortcut item re-applies its combo as a
+        // REAL shortcut (IsAction=NO + flags + keyCode) instead of storing a
+        // broken action — the menu doubles as a clickable history of known
+        // combos. "Shortcut…" still opens the capture panel.
+        if (shortcutInfo != nil && [shortcutInfo objectForKey:@"Command"] != nil) {
+            wantsShortcut = YES;
+            shortcutDisplay = [shortcutInfo objectForKey:@"Command"];
+            shortcutFlags = [[shortcutInfo objectForKey:@"ModifierFlags"] unsignedIntegerValue];
+            shortcutKeyCode = [[shortcutInfo objectForKey:@"KeyCode"] unsignedShortValue];
+        } else if ([title isEqualToString:@"Shortcut…"]) {
+            // C6a: "Shortcut…" opens the capture panel instead of storing a
+            // command string. On cancel, reloadData resets the popup display
+            // (which currently shows "Shortcut…") and nothing is stored.
+            NSDictionary *capture = [self runShortcutCapturePanelForGestureName:[item objectForKey:@"Gesture"]];
+            if (capture == nil) {
+                [outlineView reloadData];
+                [self expandDeviceOutlines]; // keep the visual state stable, like every other reload here
+                return;
+            }
+            wantsShortcut = YES;
+            shortcutDisplay = [capture objectForKey:@"Command"];
+            shortcutFlags = [[capture objectForKey:@"ModifierFlags"] unsignedIntegerValue];
+            shortcutKeyCode = [[capture objectForKey:@"KeyCode"] unsignedShortValue];
+        }
     } else if (![object isKindOfClass:[NSNumber class]]) {
         return;
     }
@@ -619,9 +858,22 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         return;
     NSMutableDictionary *newGesture = [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] objectAtIndex:gestureIndex];
     if (isCommand) {
-        [newGesture setObject:newValue forKey:@"Command"];
-        // Popup entries are actions; the prefpane stores them with IsAction=YES.
-        [newGesture setObject:[NSNumber numberWithBool:YES] forKey:@"IsAction"];
+        if (wantsShortcut) {
+            // C6a: keyboard shortcut, prefpane "shortcut" branch format
+            // (commitCommandSheet:). Enable is left unchanged.
+            [newGesture setObject:shortcutDisplay forKey:@"Command"];
+            [newGesture setObject:[NSNumber numberWithBool:NO] forKey:@"IsAction"];
+            [newGesture setObject:[NSNumber numberWithUnsignedInteger:shortcutFlags] forKey:@"ModifierFlags"];
+            [newGesture setObject:[NSNumber numberWithUnsignedShort:shortcutKeyCode] forKey:@"KeyCode"];
+        } else {
+            [newGesture setObject:newValue forKey:@"Command"];
+            // Popup entries are actions; the prefpane stores them with IsAction=YES.
+            [newGesture setObject:[NSNumber numberWithBool:YES] forKey:@"IsAction"];
+            // C6a: clear shortcut residue when switching back to an action
+            // (the prefpane's action branch stores 0/0 as well).
+            [newGesture setObject:[NSNumber numberWithUnsignedInteger:0] forKey:@"ModifierFlags"];
+            [newGesture setObject:[NSNumber numberWithUnsignedShort:0] forKey:@"KeyCode"];
+        }
     } else {
         [newGesture setObject:newValue forKey:@"Enable"];
     }
@@ -968,11 +1220,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [NSApp stopModalWithCode:([sender tag] == 1) ? NSModalResponseOK : NSModalResponseCancel];
 }
 
-// The modal panels (C4b add mapping, C5a add application) can still be closed
-// with Cmd-W: treat any close as Cancel so the modal loop always terminates.
-// Other windows keep the default behavior.
+// The modal panels (C4b add mapping, C5a add application, C6a shortcut
+// capture) can still be closed with Cmd-W: treat any close as Cancel so the
+// modal loop always terminates. Other windows keep the default behavior.
 - (BOOL)windowShouldClose:(NSWindow *)window {
-    if (window == addPanel || window == appPanel) {
+    if (window == addPanel || window == appPanel || window == shortcutPanel) {
         [NSApp stopModalWithCode:NSModalResponseCancel];
         return NO;
     }
@@ -1286,6 +1538,102 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [self expandDeviceOutlines];
     [outlineView deselectAll:nil];
     [self updateMappingButtons];
+}
+
+#pragma mark - Keyboard shortcut capture (C6a)
+
+// Runs the modal keyboard-shortcut capture panel for a gesture row (C6a):
+// single temporary NSPanel (same pattern as the C4b/C5a panels — balanced
+// alloc/release, runModalForWindow:, centered on the preferences window,
+// setDelegate:self so windowShouldClose: maps Cmd-W to Cancel). The capture
+// field is first responder at open. The Cancel/Save buttons use the shared
+// modalPanelButton: action (tags 0/1) and deliberately have NO key
+// equivalents, so the field can capture return (↩, keyCode 36) and escape
+// (⎋, keyCode 53).
+//
+// While the field has focus it also consumes key equivalents
+// (performKeyEquivalent:), so Cmd-W / Cmd-Q are CAPTURED like any other combo
+// and never reach the menu: cancellation is then by clicking Cancel only.
+// If focus has left the field, Cmd-W still reaches the menu and
+// windowShouldClose: ends the modal loop cleanly (safety net).
+//
+// Returns an autoreleased {Command, ModifierFlags, KeyCode} dict (prefpane
+// "shortcut" branch format), or nil when the user cancels or captured nothing.
+//
+// Known limitations — combos that CANNOT be captured because the OS handles
+// them before the app sees them: Cmd-Tab and Cmd-` (application switching),
+// Cmd-Space and Ctrl-Space (Spotlight / input sources), Ctrl-Arrow and
+// Ctrl-Number (Mission Control, spaces), Fn-combined and media keys, and
+// modifier-only presses. Cmd-Q only quits the app if focus has left the
+// field. Capture happens through the responder chain only (no event tap),
+// so it never interferes with the gesture engine's own taps.
+- (NSDictionary *)runShortcutCapturePanelForGestureName:(NSString *)gestureName {
+    shortcutPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150)
+                                               styleMask:NSWindowStyleMaskTitled
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+    [shortcutPanel setTitle:[NSString stringWithFormat:@"Keyboard Shortcut — %@", gestureName]];
+    [shortcutPanel setReleasedWhenClosed:NO]; // released explicitly below
+    [shortcutPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
+
+    NSView *content = [shortcutPanel contentView];
+
+    NSTextField *hintLabel = PrefsLabel(@"Press the key combination, then click Save.", NSMakeRect(20, 114, 340, 18));
+    [hintLabel setAlignment:NSTextAlignmentLeft];
+    [hintLabel setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
+    [content addSubview:hintLabel];
+
+    shortcutField = [[[ShortcutCaptureField alloc] initWithFrame:NSMakeRect(20, 72, 340, 30)] autorelease];
+    [content addSubview:shortcutField];
+
+    NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
+    [cancelButton setTitle:@"Cancel"];
+    [cancelButton setTag:0];
+    // Deliberately no keyEquivalent: Esc (⎋) must stay capturable by the field.
+    [cancelButton setTarget:self];
+    [cancelButton setAction:@selector(modalPanelButton:)];
+    [content addSubview:cancelButton];
+
+    NSButton *saveButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
+    [saveButton setTitle:@"Save"];
+    [saveButton setTag:1];
+    // Deliberately no keyEquivalent: Return (↩) must stay capturable by the field.
+    [saveButton setTarget:self];
+    [saveButton setAction:@selector(modalPanelButton:)];
+    [content addSubview:saveButton];
+
+    // Center the panel on the preferences window.
+    NSWindow *prefsWindow = [self window];
+    if (prefsWindow != nil) {
+        NSRect prefsFrame = [prefsWindow frame];
+        NSRect panelFrame = [shortcutPanel frame];
+        [shortcutPanel setFrameOrigin:NSMakePoint(prefsFrame.origin.x + floor((prefsFrame.size.width - panelFrame.size.width) / 2.0),
+                                                 prefsFrame.origin.y + floor((prefsFrame.size.height - panelFrame.size.height) / 2.0))];
+    } else {
+        [shortcutPanel center];
+    }
+
+    [shortcutPanel makeKeyAndOrderFront:nil];
+    [shortcutPanel makeFirstResponder:shortcutField]; // capture keys immediately
+    NSInteger response = [NSApp runModalForWindow:shortcutPanel];
+
+    // Read the capture out before the teardown: the field dies with the panel
+    // below (the result dict retains the display string).
+    NSDictionary *result = nil;
+    if (response == NSModalResponseOK && [shortcutField hasCapture]) {
+        result = [NSDictionary dictionaryWithObjectsAndKeys:
+                  [shortcutField stringValue], @"Command",
+                  [NSNumber numberWithUnsignedInteger:[shortcutField capturedModifierFlags]], @"ModifierFlags",
+                  [NSNumber numberWithUnsignedShort:[shortcutField capturedKeyCode]], @"KeyCode",
+                  nil];
+    }
+
+    shortcutField = nil; // owned by the panel's view hierarchy
+    [shortcutPanel orderOut:nil];
+    [shortcutPanel setDelegate:nil]; // no delegate callbacks during teardown
+    [shortcutPanel release]; // balanced alloc/release: temporary panel, not a singleton
+    shortcutPanel = nil;
+    return result;
 }
 
 #pragma mark - Sync UI <-> globals
