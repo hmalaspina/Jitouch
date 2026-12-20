@@ -192,6 +192,7 @@ static void initChars(void);
 static void initNormPdf(void);
 static int isTrackpadRecognizing, isMouseRecognizing;
 static int cancelRecognition;
+static int freePass;
 /* Character Recognizer End */
 
 
@@ -233,6 +234,12 @@ static bool familyIsMagicTrackpad(int familyID) {
 
 static void turnOffTrackpad() {
     trackpadNFingers = 0;
+    trackpadClicked = 0;
+    trackpadHasTwoFingers = NO;
+    lastTwoFingerDate = nil;
+    lastThreeFingerDate = nil;
+    autoScrollFlag = 0;
+    moveResizeFlag = shouldExitMoveResize = 0;
 }
 
 static void turnOffMagicMouse() {
@@ -251,6 +258,8 @@ static void turnOffCharacters() {
     }
     isTrackpadRecognizing = 0;
     isMouseRecognizing = 0;
+    cancelRecognition = 0;
+    freePass = 0;
 }
 
 void turnOffGestures() {
@@ -688,6 +697,7 @@ static NSString* commandForGesture(NSString *gesture, int device) {
 
 static void dispatchCommand(NSString *gesture, int device) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        if (!enAll) return;
         NSDate *start = [NSDate date];
         doCommand(gesture, device);
         NSTimeInterval timeInterval = -[start timeIntervalSinceNow];
@@ -2060,6 +2070,7 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
 
 static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
     if (DEBUG && logLevel >= LOG_LEVEL_TRACE) NSLog(@"TrackpadCallback %p", device);
+    if (!enAll || !enTPAll) return 0;
     trackpadNFingers = nFingers;
     if (nFingers == 2) {
         twoFingersDistance = lenSqrF(data, 0, 1);
@@ -2070,7 +2081,7 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
     } else {
         twoFingersDistance = 100;
     }
-    if (twoFingersDistance < 0.3f && fabs([lastThreeFingerDate timeIntervalSinceNow]) > 0.05) {
+    if (twoFingersDistance < 0.3f && (!lastThreeFingerDate || fabs([lastThreeFingerDate timeIntervalSinceNow]) > 0.05)) {
         trackpadHasTwoFingers = TRUE;
         lastTwoFingerDate = [NSDate date];
     } else {
@@ -2784,10 +2795,7 @@ static int gestureMagicMouseOneFixOneTap(const Finger *data, int nFingers, doubl
 static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
     int ignore = 0;
 
-    if (!enAll || !enMMAll) {
-        turnOffMagicMouse();
-        return 0;
-    }
+    if (!enAll || !enMMAll) return 0;
 
     if (nFingers > 1) {
         for (int i = 0; i < nFingers; i++) {
@@ -2986,8 +2994,12 @@ static void multitouchDeviceRemoved(void* refCon, io_iterator_t iterator) {
 #pragma mark - CGEventCallback
 
 static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
-    if (type == kCGEventLeftMouseDown) {
-        double timeInterval = fabs([lastTwoFingerDate timeIntervalSinceNow]);
+    // Keep tap recovery alive while disabled, but leave all input untouched.
+    if (!enAll && type != kCGEventTapDisabledByTimeout && type != kCGEventTapDisabledByUserInput)
+        return event;
+
+    if (enTPAll && type == kCGEventLeftMouseDown) {
+        double timeInterval = lastTwoFingerDate ? fabs([lastTwoFingerDate timeIntervalSinceNow]) : INFINITY;
         bool suppress = trackpadHasTwoFingers || timeInterval < 0.05;
         if (suppress) {
             if (logLevel >= LOG_LEVEL_DEBUG)
@@ -3010,18 +3022,18 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         }
         NSString *gesture = nil;
         int device = 0;
-        if (middleClickFlag) {
+        if (enMMAll && middleClickFlag) {
             gesture = @"Middle Click";
             device = MAGICMOUSE;
-        } else if (trackpadNFingers == 3) {
+        } else if (enTPAll && trackpadNFingers == 3) {
             trackpadClicked = 1;
             gesture = @"Three-Finger Click";
             device = TRACKPAD;
-        } else if (trackpadNFingers == 4) {
+        } else if (enTPAll && trackpadNFingers == 4) {
             trackpadClicked = 1;
             gesture = @"Four-Finger Click";
             device = TRACKPAD;
-        } else if (magicMouseThreeFingerFlag) {
+        } else if (enMMAll && magicMouseThreeFingerFlag) {
             gesture = @"Three-Finger Click";
             device = MAGICMOUSE;
         }
@@ -3112,6 +3124,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         }
     } else if (type == kCGEventTapDisabledByUserInput) {
         CGEventTapEnable(eventTap, true);
+        return NULL;
     } else if (type == kCGEventTapDisabledByTimeout) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
             if (recreatingEventTap) return;
@@ -3133,10 +3146,9 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
 
 
 
-    if (enCharRegMM) {
-
+    if (enCharRegMM && (charRegMouseButton == 0 || charRegMouseButton == 1)) {
         CGEventType nType = CGEventGetType(event);
-        static int freePass = 0;
+
 
         CGEventType mouseDown, mouseUp, mouseDrag;
         if (charRegMouseButton == 0) {

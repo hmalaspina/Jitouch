@@ -65,6 +65,8 @@
 
 + (PrefsWindowController *)sharedController;
 
+- (void)refreshFromSettingsIncludingMappings:(BOOL)includeMappings;
+
 // Shows the preferences window (created lazily on first call).
 - (void)showWindow:(id)sender;
 

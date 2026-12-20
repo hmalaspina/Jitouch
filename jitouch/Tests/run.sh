@@ -8,7 +8,7 @@ domain="com.jitouch.tests.$(uuidgen)"
 clang -I. -include Jitouch_Prefix.pch -Wno-deprecated-declarations -Wno-deprecated-implementations \
   -DJITOUCH_PREFERENCES_DOMAIN="\"$domain\"" \
   ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m \
-  Gesture.m CursorView.m CursorWindow.m GestureView.m GestureWindow.m \
+  CursorView.m CursorWindow.m GestureView.m GestureWindow.m \
   KeyUtility.m SizeHistory.m JitouchAppDelegate.m \
   -F"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks" \
   -framework Carbon -framework Cocoa -framework IOKit -framework ScriptingBridge \

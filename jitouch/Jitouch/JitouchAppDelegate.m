@@ -116,6 +116,7 @@ CGKeyCode keyMap[128]; // for dvorak support
     enAll = !enAll;
     [self refreshMenu];
     [self saveSettings];
+    [[PrefsWindowController sharedController] refreshFromSettingsIncludingMappings:NO];
 
     if (!enAll)
         turnOffGestures();
@@ -129,12 +130,17 @@ CGKeyCode keyMap[128]; // for dvorak support
 }
 
 - (void)settingsUpdated:(NSNotification *)aNotification {
-    //[Settings loadSettings];
-
-    [Settings loadSettings2:aNotification.userInfo]; // fixes bug in mountain lion
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self settingsUpdated:aNotification]; });
+        return;
+    }
+    BOOL deviceDisabled = (enTPAll && ![aNotification.userInfo[@"enTPAll"] boolValue]) ||
+                          (enMMAll && ![aNotification.userInfo[@"enMMAll"] boolValue]);
+    [Settings loadSettings2:aNotification.userInfo];
+    [[PrefsWindowController sharedController] refreshFromSettingsIncludingMappings:YES];
     [self refreshMenu];
 
-    if (!enAll)
+    if (!enAll || deviceDisabled)
         turnOffGestures();
 }
 

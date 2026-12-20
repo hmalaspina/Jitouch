@@ -1887,6 +1887,15 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 #pragma mark - Sync UI <-> globals
 
+- (void)refreshFromSettingsIncludingMappings:(BOOL)includeMappings {
+    if (!self.isWindowLoaded) return;
+    [self syncUIFromSettings];
+    if (includeMappings) {
+        [self reloadDeviceOutlines];
+        [self expandDeviceOutlines];
+    }
+}
+
 - (void)syncUIFromSettings {
     [swAll setState:enAll ? NSControlStateValueOn : NSControlStateValueOff];
     [swShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
