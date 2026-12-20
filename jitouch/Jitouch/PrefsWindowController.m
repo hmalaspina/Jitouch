@@ -303,7 +303,8 @@
 @end
 
 static NSString *const PrefsOpenFileCommand = @"Open File...";
-static const NSInteger PrefsFileTargetTag = 1001;
+static NSString *const PrefsOpenWebsiteCommand = @"Open Website...";
+static const NSInteger PrefsTargetTag = 1001;
 
 static NSString *PrefsFileTitle(NSString *path) {
     return [NSString stringWithFormat:@"Open \"%@\"", path.lastPathComponent];
@@ -1153,23 +1154,25 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         popup.toolTip = popup.titleOfSelectedItem;
         return;
     }
-    NSMenuItem *oldTarget = [popup.menu itemWithTag:PrefsFileTargetTag];
+    NSMenuItem *oldTarget = [popup.menu itemWithTag:PrefsTargetTag];
     if (oldTarget) [popup.menu removeItem:oldTarget];
     if (popup.numberOfItems != menu.numberOfItems)
         popup.menu = [[menu copy] autorelease];
 
     NSString *path = item[@"OpenFilePath"];
-    if ([item[@"IsAction"] boolValue] && path.length) {
-        NSInteger index = [popup indexOfItemWithTitle:PrefsOpenFileCommand];
-        NSMenuItem *target = [popup.menu insertItemWithTitle:PrefsFileTitle(path)
+    NSString *website = item[@"OpenURL"];
+    if ([item[@"IsAction"] boolValue] && (path.length || website.length)) {
+        NSInteger index = [popup indexOfItemWithTitle:path.length ? PrefsOpenFileCommand : PrefsOpenWebsiteCommand];
+        NSString *title = path.length ? PrefsFileTitle(path) : [NSString stringWithFormat:@"Open \"%@\"", website];
+        NSMenuItem *target = [popup.menu insertItemWithTitle:title
                                                      action:NULL keyEquivalent:@"" atIndex:index + 1];
-        target.tag = PrefsFileTargetTag;
+        target.tag = PrefsTargetTag;
         [popup selectItem:target];
-        popup.toolTip = path;
+        popup.toolTip = path.length ? path : website;
     } else {
         NSString *title = item[@"Command"];
         // Older builds saved the picker label itself without a target.
-        BOOL valid = title && ![title isEqual:PrefsOpenFileCommand] && [menu itemWithTitle:title];
+        BOOL valid = title && ![title isEqual:PrefsOpenFileCommand] && ![title isEqual:PrefsOpenWebsiteCommand] && [menu itemWithTitle:title];
         [popup selectItemWithTitle:valid ? title : @"-"];
         popup.toolTip = popup.titleOfSelectedItem;
     }
@@ -1338,6 +1341,36 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return [panel runModal] == NSModalResponseOK ? panel.URL.path : nil;
 }
 
+- (NSString *)websiteAddress:(NSString *)input {
+    NSString *address = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!address.length) return nil;
+    if (![address containsString:@"://"]) address = [@"https://" stringByAppendingString:address];
+    NSURL *url = [NSURL URLWithString:address];
+    if (!url.host.length || url.user || url.password || url.port.integerValue > 65535 ||
+        (![url.scheme.lowercaseString isEqual:@"https"] && ![url.scheme.lowercaseString isEqual:@"http"])) return nil;
+    return url.absoluteString;
+}
+
+- (NSString *)chooseWebsite:(NSString *)current {
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    alert.messageText = @"Open Website";
+    alert.informativeText = @"Enter a website address. Jitouch uses HTTPS by default.";
+    NSTextField *field = [NSTextField textFieldWithString:current ?: @""];
+    field.frame = NSMakeRect(0, 0, 340, 24);
+    field.placeholderString = @"https://example.com";
+    field.accessibilityLabel = @"Website address";
+    alert.accessoryView = field;
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+    alert.window.initialFirstResponder = field;
+    while ([alert runModal] == NSAlertFirstButtonReturn) {
+        NSString *address = [self websiteAddress:field.stringValue];
+        if (address) return address;
+        alert.informativeText = @"Enter a valid HTTP or HTTPS address without a username or password.";
+    }
+    return nil;
+}
+
 - (void)editMapping:(NSControl *)sender {
     // Resolve the current row on click. Views can be reused after scrolling,
     // reordering or expanding applications, independently of the selection.
@@ -1354,6 +1387,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     BOOL isCommand = [sender isKindOfClass:[NSPopUpButton class]];
     id newValue = nil;
     NSString *filePath = nil;
+    NSString *website = nil;
     NSDictionary *shortcut = nil;
     if (isCommand) {
         NSPopUpButton *popup = (NSPopUpButton *)sender;
@@ -1361,8 +1395,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         if (!selected || selected.isSeparatorItem) return;
         NSString *title = selected.title;
         newValue = title.length ? title : @"-";
-        BOOL chooseFile = [title isEqual:PrefsOpenFileCommand] || selected.tag == PrefsFileTargetTag;
-        if (chooseFile || [title isEqual:@"Shortcut…"]) {
+        BOOL editTarget = selected.tag == PrefsTargetTag;
+        BOOL chooseFile = [title isEqual:PrefsOpenFileCommand] || (editTarget && item[@"OpenFilePath"]);
+        BOOL chooseWebsite = [title isEqual:PrefsOpenWebsiteCommand] || (editTarget && !chooseFile);
+        if (chooseFile || chooseWebsite || [title isEqual:@"Shortcut…"]) {
             // Restore the saved selection before the modal loop. Cancelling leaves it intact.
             PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
             [self configureCommandPopup:popup menu:column.commands mapping:item];
@@ -1370,6 +1406,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                 filePath = [self chooseFileForPath:item[@"OpenFilePath"]];
                 if (!filePath.length) return;
                 newValue = PrefsFileTitle(filePath);
+            } else if (chooseWebsite) {
+                website = [self chooseWebsite:item[@"OpenURL"]];
+                if (!website.length) return;
+                newValue = [NSString stringWithFormat:@"Open \"%@\"", website];
             } else {
                 shortcut = [self runShortcutCapturePanelForGestureName:item[@"Gesture"]];
                 if (!shortcut) return;
@@ -1399,6 +1439,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [newGesture removeObjectForKey:@"OpenFilePath"];
         [newGesture removeObjectForKey:@"OpenURL"];
         if (filePath) newGesture[@"OpenFilePath"] = filePath;
+        if (website) newGesture[@"OpenURL"] = website;
         newGesture[@"Command"] = shortcut[@"Command"] ?: newValue;
         newGesture[@"IsAction"] = @(shortcut == nil);
         newGesture[@"ModifierFlags"] = shortcut[@"ModifierFlags"] ?: @0;

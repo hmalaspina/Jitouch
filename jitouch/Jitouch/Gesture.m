@@ -994,10 +994,9 @@ static void doCommand(NSString *gesture, int device) {
                 NSString *path = commandDict[@"OpenFilePath"];
                 if (path) {
                     dispatch_async(dispatch_get_main_queue(), ^{ openGestureTarget(path); });
-                } else if ([commandDict objectForKey:@"OpenURL"]) {
-                    @autoreleasepool {
-                    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[commandDict objectForKey:@"OpenURL"]]];
-                    }
+                } else if (commandDict[@"OpenURL"]) {
+                    NSURL *url = [NSURL URLWithString:commandDict[@"OpenURL"]];
+                    if (url) dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; });
                 }
             }
         } else {

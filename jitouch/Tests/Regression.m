@@ -231,10 +231,14 @@ static void testGesturePreviews(void) {
 }
 
 // Exercise the real table controls, substituting only the user's file choice.
+@interface PrefsWindowController (WebsiteTests)
+- (NSString *)websiteAddress:(NSString *)input;
+@end
 @interface TestFilePreferences : PrefsWindowController
 @property (copy) NSString *choice;
 @end
 @implementation TestFilePreferences
+- (NSString *)chooseWebsite:(NSString *)current { return [self websiteAddress:self.choice]; }
 - (NSString *)chooseFileForPath:(NSString *)path { return self.choice; }
 - (void)dealloc {
     [_choice release];
@@ -337,9 +341,13 @@ static void testCalibration(void) {
     puts("PASS calibration: distinct taps, progress, midpoint and persistence");
 }
 
-static void testOpenFile(void) {
+static void testOpenTargets(void) {
     TestFilePreferences *controller = [[[TestFilePreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
+    assert(![controller websiteAddress:@" "]);
+    assert(![controller websiteAddress:@"file:///tmp/test"]);
+    assert(![controller websiteAddress:@"https://"]);
+    assert(![controller websiteAddress:@"https://user:password@example.org"]);
     NSArray *keys = @[@"TrackpadCommands", @"MagicMouseCommands", @"RecognitionCommands"];
     NSArray *views = @[@"trackpadOutlineView", @"magicMouseOutlineView", @"recognitionOutlineView"];
     NSString *app = @"/System/Applications/System Settings.app";
@@ -368,12 +376,24 @@ static void testOpenFile(void) {
         controller.choice = @"/tmp/Document with spaces.pdf";
         selectCommand(outline, @"Open File...");
         assert([[outline itemAtRow:1][@"OpenFilePath"] isEqual:controller.choice]);
-        selectCommand(outline, @"Launch Finder");
+        controller.choice = @" example.org/doc?q=test ";
+        selectCommand(outline, @"Open Website...");
+        [Settings loadSettings];
+        [controller refreshFromSettingsIncludingMappings:YES];
         assert(![outline itemAtRow:1][@"OpenFilePath"]);
+        assert([[outline itemAtRow:1][@"OpenURL"] isEqual:@"https://example.org/doc?q=test"]);
+        controller.choice = nil;
+        selectCommand(outline, @"Open Website...");
+        assert([commandPopup(outline).toolTip isEqual:@"https://example.org/doc?q=test"]);
+        controller.choice = @"http://example.org:8080";
+        selectCommand(outline, commandPopup(outline).titleOfSelectedItem);
+        assert([[outline itemAtRow:1][@"OpenURL"] isEqual:controller.choice]);
+        selectCommand(outline, @"Launch Finder");
+        assert(![outline itemAtRow:1][@"OpenURL"]);
         assert(![commandPopup(outline) itemWithTitle:entry[@"Command"]]);
     }
     [controller.window close];
-    puts("PASS Open File on all devices: app, reload, cancel, replace and clear");
+    puts("PASS Open File and Open Website on all devices: app, reload, cancel, replace and clear");
 }
 
 static NSArray *mappingTree(NSString *action) {
@@ -499,7 +519,7 @@ int main(void) {
         testLaunchAtLogin();
         testAccessibilityHelp();
         testGesturePreviews();
-        testOpenFile();
+        testOpenTargets();
         testFixedCommands();
         testCalibration();
         testConcurrentMappings();
