@@ -1,7 +1,6 @@
 #import "Settings.h"
 #import <ServiceManagement/ServiceManagement.h>
 #import "GestureCatalog.h"
-#import "GestureView.h"
 #import "GesturePreviewView.h"
 #import "PrefsWindowController.h"
 // Include the implementation to exercise the private callbacks without a live tap.
@@ -755,11 +754,35 @@ static void testKeyboardAndHints(void) {
     [keyboard simulateKeyCode:128 ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
     assert(keyboard->calls == 1 && keyboard->last == 123);
     [keyboard release];
-    GestureView *view = [[GestureView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
-    [view setHintText:"a deliberately long hint that exceeds the fixed buffer"];
-    [view setHintText:NULL];
-    [view release];
-    puts("PASS keyboard layout bounds and long or missing hints");
+    JTStrokeOverlay *overlay = [[[JTStrokeOverlay alloc] init] autorelease];
+    [overlay setUpWindowForTrackpad];
+    [overlay addPointX:0.2 Y:0.4];
+    [overlay addPointX:0.6 Y:0.5];
+    NSString *longHint = @"A deliberately long Unicode hint ⇧⌘⌥";
+    overlay.hintText = longHint;
+    assert([overlay.hintText isEqual:longHint]);
+    [overlay setUpWindowForMagicMouse];
+    assert(!overlay.hintText);
+    [overlay addRelativePointX:0 Y:0];
+    [overlay addRelativePointX:30 Y:10];
+    [overlay clear];
+    assert(!overlay.hintText);
+    puts("PASS keyboard layout bounds, stroke overlay and long Unicode hints");
+}
+
+static void testAboutView(void) {
+    PrefsWindowController *controller = [PrefsWindowController sharedController];
+    NSTabView *tabs = [controller valueForKey:@"mainTabView"];
+    NSTabViewItem *previous = tabs.selectedTabViewItem;
+    [tabs selectTabViewItemWithIdentifier:@"About"];
+    NSView *view = tabs.selectedTabViewItem.view;
+    [controller.window.contentView layoutSubtreeIfNeeded];
+    assert([tabs.selectedTabViewItem.identifier isEqual:@"About"] && view.bounds.size.width > 0);
+    NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    assert(image);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
+    [tabs selectTabViewItem:previous];
+    puts("PASS embedded SwiftUI About tab layout and rendering");
 }
 
 int main(void) {
@@ -785,6 +808,7 @@ int main(void) {
         testWindows();
         testFrames();
         testKeyboardAndHints();
+        testAboutView();
         CFPreferencesSetMultiple(NULL, (CFArrayRef)settings.allKeys, appID,
                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesAppSynchronize(appID);

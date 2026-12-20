@@ -21,7 +21,6 @@
 #import "JitouchAppDelegate.h"
 #import "CursorWindow.h"
 #import "CursorView.h"
-#import "GestureWindow.h"
 #import "KeyUtility.h"
 
 #import "GestureDevice.h"
@@ -161,7 +160,7 @@ static _Atomic(int) trigger = 0;
 
 static _Atomic(int) disableHorizontalScroll;
 
-static GestureWindow *gestureWindow;
+static JTStrokeOverlay *gestureWindow;
 
 static Gesture *me;
 
@@ -270,7 +269,6 @@ static void turnOffCharacters(void) {
     mouseStroke++;
     @autoreleasepool {
     [gestureWindow clear];
-    [gestureWindow orderOut:nil];
     }
     isTrackpadRecognizing = 0;
     isMouseRecognizing = 0;
@@ -3343,7 +3341,7 @@ static int eventTapTries = 0;
         me = self;
 
         systemWideElement = AXUIElementCreateSystemWide();
-        gestureWindow = [[GestureWindow alloc] init];
+        gestureWindow = [[JTStrokeOverlay alloc] init];
         windowHistory = [[JTWindowHistory alloc] initWithCapacity:128];
         keyUtil = [[KeyUtility alloc] init];
 
@@ -3405,11 +3403,10 @@ static int eventTapTries = 0;
 
 static float hintDeltaY, hintWidth, hintHeight;
 static const float hintWaitTime = 0.3f;
-static const char *emptyString = "";
 
 - (void)showHintTimer:(NSTimer *)aTimer {
     NSString *hint = [mouseDrawing resultWithDeltaY:hintDeltaY width:hintWidth height:hintHeight];
-    [gestureWindow setHintText:hint.UTF8String];
+    [gestureWindow setHintText:hint];
 }
 
 // AppKit window layout must not delay the event tap. Discard pending
@@ -3447,7 +3444,7 @@ static int mouseRecognizer(float x, float y, int step) {
             distCounter = 0;
 
             updateMouseDrawing(^{
-                [gestureWindow setHintText:emptyString];
+                [gestureWindow setHintText:nil];
                 [gestureWindow setUpWindowForMagicMouse];
                 [gestureWindow addRelativePointX:0 Y:0];
             });
@@ -3470,7 +3467,7 @@ static int mouseRecognizer(float x, float y, int step) {
                     // Consume this drag through mouse-up without replaying a click.
                     mouseDrawingCancelled = YES;
                     stopMouseHint();
-                    [gestureWindow orderOut:nil];
+                    [gestureWindow clear];
                     return 1;
                 }
                 lpos[0] = x;
@@ -3479,16 +3476,14 @@ static int mouseRecognizer(float x, float y, int step) {
                 float dx = x - firstPos[0], dy = y - firstPos[1];
                 updateMouseDrawing(^{
                     [gestureWindow addRelativePointX:dx Y:dy];
-                    [gestureWindow setHintText:emptyString];
+                    [gestureWindow setHintText:nil];
                 });
 
                 if (distCounter >= 0) {
                     distCounter++;
                     if (distCounter >= 3) {
                         updateMouseDrawing(^{
-                            [gestureWindow display];
-                            [gestureWindow setLevel:NSScreenSaverWindowLevel];
-                            [gestureWindow makeKeyAndOrderFront:nil];
+                            [gestureWindow show];
                         });
                         distCounter = -1;
                         returnValue = 1;
@@ -3509,7 +3504,6 @@ static int mouseRecognizer(float x, float y, int step) {
         mouseStroke++;
         stopMouseHint();
         [gestureWindow clear];
-        [gestureWindow orderOut:nil];
         if (mouseDrawingCancelled) return 0;
         NSString *command = [mouseDrawing resultWithDeltaY:y - firstPos[1] width:right - left height:top - bottom];
         dispatchCommand(command, CHARRECOGNITION);
@@ -3594,12 +3588,10 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
 
                     float drawX = data[0].px, drawY = data[0].py;
                     updateTrackpadDrawing(generation, ^{
-                        [gestureWindow setHintText: emptyString];
+                        [gestureWindow setHintText:nil];
                         [gestureWindow setUpWindowForTrackpad];
                         [gestureWindow addPointX:drawX Y:drawY];
-                        [gestureWindow display];
-                        [gestureWindow setLevel:NSScreenSaverWindowLevel];
-                        [gestureWindow makeKeyAndOrderFront:nil];
+                        [gestureWindow show];
                     });
 
                     step = 3;
@@ -3624,14 +3616,13 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                 cancelTrackpadRecognition = 0;
                 updateTrackpadDrawing(generation, ^{
                     [gestureWindow clear];
-                    [gestureWindow orderOut:nil];
                 });
             }
             isTrackpadRecognizing = 0;
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
                 NSString *hint = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
-                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint.UTF8String]; });
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });
                 hintTime = -1;
             }
 
@@ -3655,7 +3646,7 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                     });
                 }
                 hintTime = timestamp;
-                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:emptyString]; });
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:nil]; });
             }
 
             mouseClick(8, 10000, 10000);
@@ -3716,7 +3707,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
                 distCounter = 0;
                 updateTrackpadDrawing(generation, ^{
-                    [gestureWindow setHintText:emptyString];
+                    [gestureWindow setHintText:nil];
                     [gestureWindow setUpWindowForTrackpad];
                     [gestureWindow addPointX:x Y:y];
                 });
@@ -3739,7 +3730,6 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 cancelTrackpadRecognition = 0;
                 updateTrackpadDrawing(generation, ^{
                     [gestureWindow clear];
-                    [gestureWindow orderOut:nil];
                 });
             };
             isTrackpadRecognizing = 0;
@@ -3747,7 +3737,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
                 NSString *hint = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
-                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint.UTF8String]; });
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });
                 hintTime = -1;
             }
 
@@ -3772,9 +3762,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                             if (lenSqr(fing[0][0], fing[0][1], data[0].px, data[0].py) > 0.003 && lenSqr(fing[1][0], fing[1][1], data[1].px, data[1].py) > 0.003
                                && fabs(lenSqr(fing[0][0], fing[0][1], fing[1][0], fing[1][1])-lenSqr(data[0].px, data[0].py, data[1].px, data[1].py)) < 0.13) {
                                 updateTrackpadDrawing(generation, ^{
-                                    [gestureWindow display];
-                                    [gestureWindow setLevel:NSScreenSaverWindowLevel];
-                                    [gestureWindow makeKeyAndOrderFront:nil];
+                                    [gestureWindow show];
                                 });
                                 distCounter = -1;
                             } else {
@@ -3791,7 +3779,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
                     hintTime = timestamp;
                     updateTrackpadDrawing(generation, ^{
-                        [gestureWindow setHintText: emptyString];
+                        [gestureWindow setHintText:nil];
                     });
                 };
             }
@@ -3816,6 +3804,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
 - (void) dealloc {
     stopDevices();
+    [gestureWindow release];
     [windowHistory release];
     [trackpadStroke release];
     [mouseDrawing release];

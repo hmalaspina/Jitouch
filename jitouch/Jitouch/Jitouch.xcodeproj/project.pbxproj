@@ -7,9 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		1B11012910EF486500FF904B /* GestureView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B11012810EF486500FF904B /* GestureView.m */; };
-		1B20007810EE9AD800A75EEC /* GestureWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B20007710EE9AD800A75EEC /* GestureWindow.m */; };
 		1B4F3CC710AA45500062367C /* Settings.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B4F3CC610AA45500062367C /* Settings.m */; };
+		160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1F98A3325D487D84AE2019 /* AboutView.swift */; };
+		739B08FAB94445B2BC2EE506 /* StrokeOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */; };
 		1079F768EC774FF7BDCA6C7B /* ApplicationLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A176C0769374421BAAB9B1FB /* ApplicationLauncher.swift */; };
 		BFA63274639E40C4B2F01C33 /* WindowHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34AD7701F6144C7D803807C3 /* WindowHistory.swift */; };
 		5B8DD1F40C774CACB782F8A1 /* StrokeRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D1FA164F6AE44EC927C4EBE /* StrokeRecognizer.swift */; };
@@ -47,12 +47,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		1B11012710EF486500FF904B /* GestureView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GestureView.h; sourceTree = "<group>"; };
-		1B11012810EF486500FF904B /* GestureView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GestureView.m; sourceTree = "<group>"; };
-		1B20007610EE9AD800A75EEC /* GestureWindow.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GestureWindow.h; sourceTree = "<group>"; };
-		1B20007710EE9AD800A75EEC /* GestureWindow.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GestureWindow.m; sourceTree = "<group>"; };
 		1B4F3CC510AA45500062367C /* Settings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Settings.h; sourceTree = "<group>"; };
 		1B4F3CC610AA45500062367C /* Settings.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Settings.m; sourceTree = "<group>"; };
+		BC1F98A3325D487D84AE2019 /* AboutView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
+		348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrokeOverlay.swift; sourceTree = "<group>"; };
 		A176C0769374421BAAB9B1FB /* ApplicationLauncher.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ApplicationLauncher.swift; sourceTree = "<group>"; };
 		34AD7701F6144C7D803807C3 /* WindowHistory.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WindowHistory.swift; sourceTree = "<group>"; };
 		2D1FA164F6AE44EC927C4EBE /* StrokeRecognizer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrokeRecognizer.swift; sourceTree = "<group>"; };
@@ -124,6 +122,8 @@
 			children = (
 				1B4F3CC510AA45500062367C /* Settings.h */,
 				1B4F3CC610AA45500062367C /* Settings.m */,
+				BC1F98A3325D487D84AE2019 /* AboutView.swift */,
+				348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */,
 				A176C0769374421BAAB9B1FB /* ApplicationLauncher.swift */,
 				34AD7701F6144C7D803807C3 /* WindowHistory.swift */,
 				2D1FA164F6AE44EC927C4EBE /* StrokeRecognizer.swift */,
@@ -138,10 +138,6 @@
 				1B981CE310916F5400652C8F /* CursorWindow.m */,
 				1B981CEF1091713E00652C8F /* CursorView.h */,
 				1B981CF01091713E00652C8F /* CursorView.m */,
-				1B20007610EE9AD800A75EEC /* GestureWindow.h */,
-				1B20007710EE9AD800A75EEC /* GestureWindow.m */,
-				1B11012710EF486500FF904B /* GestureView.h */,
-				1B11012810EF486500FF904B /* GestureView.m */,
 				A85024E5113B2D7600DC6EB3 /* KeyUtility.h */,
 				A85024E6113B2D7600DC6EB3 /* KeyUtility.m */,
 				F1A0B001262EBEA6002157DD /* PrefsWindowController.h */,
@@ -311,13 +307,13 @@
 				1B981CE410916F5400652C8F /* CursorWindow.m in Sources */,
 				1B981CF11091713E00652C8F /* CursorView.m in Sources */,
 				1B4F3CC710AA45500062367C /* Settings.m in Sources */,
+				160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */,
+				739B08FAB94445B2BC2EE506 /* StrokeOverlay.swift in Sources */,
 				1079F768EC774FF7BDCA6C7B /* ApplicationLauncher.swift in Sources */,
 				BFA63274639E40C4B2F01C33 /* WindowHistory.swift in Sources */,
 				5B8DD1F40C774CACB782F8A1 /* StrokeRecognizer.swift in Sources */,
 				8286522BB2D242BABBDA7A7C /* PreferenceStore.swift in Sources */,
 				F1B12421B42C4871911B4B3D /* CommandResolver.swift in Sources */,
-				1B20007810EE9AD800A75EEC /* GestureWindow.m in Sources */,
-				1B11012910EF486500FF904B /* GestureView.m in Sources */,
 				A85024E7113B2D7600DC6EB3 /* KeyUtility.m in Sources */,
 				F1A0B003262EBEA6002157DD /* PrefsWindowController.m in Sources */,
 				C1C001C50000000000000003 /* GestureCatalog.m in Sources */,

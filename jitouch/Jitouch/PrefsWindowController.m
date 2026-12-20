@@ -8,6 +8,7 @@
 //
 
 #import "PrefsWindowController.h"
+#import "Jitouch-Swift.h"
 #import <ServiceManagement/ServiceManagement.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import "Settings.h"
@@ -665,36 +666,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 - (void)addAboutTab {
     NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:@"About"] autorelease];
     item.label = @"About";
-    NSView *view = [[[NSView alloc] initWithFrame:mainTabView.bounds] autorelease];
-    item.view = view;
+    item.view = [JTAboutPanel makeView];
     [mainTabView addTabViewItem:item];
-
-    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.imageScaling = NSImageScaleProportionallyUpOrDown;
-    [icon.widthAnchor constraintEqualToConstant:96].active = YES;
-    [icon.heightAnchor constraintEqualToConstant:96].active = YES;
-    NSTextField *title = [NSTextField labelWithString:@"Jitouch"];
-    title.font = [NSFont boldSystemFontOfSize:22];
-    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    NSTextField *build = [NSTextField labelWithString:version ? [@"Version " stringByAppendingString:version] : @""];
-    build.textColor = NSColor.secondaryLabelColor;
-    NSTextField *credits = [NSTextField labelWithString:
-        @"Supasorn Suwajanakorn · Sukolsak Sakshuwong · Aaron Kollasch\n"
-         "Wei-Lung Dustin Tseng · Pakawat Phalitnonkiat · Matthew Green\n"
-         "Benedikt Greipl · Glenn Hessel · Bob Madsen"];
-    credits.alignment = NSTextAlignmentCenter;
-    credits.font = [NSFont systemFontOfSize:12];
-    NSTextField *site = [NSTextField labelWithAttributedString:[[[NSAttributedString alloc]
-        initWithString:@"www.jitouch.com" attributes:@{NSLinkAttributeName:[NSURL URLWithString:@"https://www.jitouch.com/"]}] autorelease]];
-    site.selectable = YES;
-    NSStackView *stack = [NSStackView stackViewWithViews:@[icon, title, build, credits, site]];
-    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    stack.alignment = NSLayoutAttributeCenterX;
-    stack.spacing = 12;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [view addSubview:stack];
-    [stack.centerXAnchor constraintEqualToAnchor:view.centerXAnchor].active = YES;
-    [stack.centerYAnchor constraintEqualToAnchor:view.centerYAnchor].active = YES;
 }
 
 #pragma mark - General tab cards (UI-2, System Settings / Liquid Glass style)

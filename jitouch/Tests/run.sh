@@ -19,9 +19,9 @@ clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   "$work/Jitouch.o" -L"$(dirname "$(xcrun -f swiftc)")/../lib/swift/macosx" \
   -L"$(xcrun --show-sdk-path)/usr/lib/swift" \
   ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m GesturePreviewView.m \
-  CursorView.m CursorWindow.m GestureView.m GestureWindow.m \
+  CursorView.m CursorWindow.m \
   KeyUtility.m JitouchAppDelegate.m \
   -F"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks" \
-  -framework Carbon -framework Cocoa -framework IOKit \
+  -framework Carbon -framework Cocoa -framework SwiftUI -framework IOKit \
   -framework ServiceManagement -framework MultitouchSupport -o "$work/regression"
 "$work/regression"
