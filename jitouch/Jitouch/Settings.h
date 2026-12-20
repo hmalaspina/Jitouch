@@ -9,7 +9,10 @@
 
 #define kCurrentRevision 26
 #define kAcceptableOldestRevision 13
-#define appID CFSTR("com.jitouch.Jitouch")
+#ifndef JITOUCH_PREFERENCES_DOMAIN
+#define JITOUCH_PREFERENCES_DOMAIN "com.jitouch.Jitouch"
+#endif
+#define appID CFSTR(JITOUCH_PREFERENCES_DOMAIN)
 
 extern NSMutableDictionary *settings;
 extern NSMutableDictionary *trackpadMap;
@@ -56,19 +59,12 @@ extern BOOL isPrefPane;
 @interface Settings : NSObject
 
 + (void)loadSettings;
-//+ (void)noteSettingsUpdated;
+
 + (void)noteSettingsUpdated2;
 + (void)setKey:(NSString*)aKey withInt:(int)aValue;
-//+ (void)setKey:(NSString*)aKey withFloat:(float)aValue;
+
 + (void)setKey:(NSString*)aKey with:(id)aValue;
-// Default commands trees (C5c). defaultCommandsForDevice: builds and returns
-// the tree for a device (autoreleased; device constants in GestureCatalog.h);
-// the *Default wrappers persist it with setKey:with:.
 + (NSArray *)defaultCommandsForDevice:(int)device;
-+ (void)trackpadDefault;
-+ (void)magicMouseDefault;
-+ (void)recognitionDefault;
-+ (void)createDefaultPlist;
 + (void)loadSettings:(id)sender;
 + (void)loadSettings2:(NSDictionary*)newSettings;
 

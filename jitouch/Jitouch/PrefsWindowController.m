@@ -1047,14 +1047,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return nil;
 }
 
-// The device globals are plain pointers owned by the settings dict (same
-// convention as [Settings loadSettings2:]): re-point the global at the tree.
-- (void)setCommands:(NSMutableArray *)commands forDevice:(int)device {
-    switch (device) {
-        case TRACKPAD:        trackpadCommands = commands; break;
-        case MAGICMOUSE:      magicMouseCommands = commands; break;
-        case CHARRECOGNITION: recognitionCommands = commands; break;
-    }
+- (void)saveCommands:(NSArray *)commands forKey:(NSString *)key {
+    [Settings setKey:key with:commands];
+    [Settings loadSettings2:settings];
 }
 
 // Deep mutable copy of a commands tree (apps -> gestures -> gesture dicts).
@@ -1158,16 +1153,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [newGesture setObject:newValue forKey:@"Enable"];
     }
 
-    // Re-point BOTH the device global and the settings dict at the new tree
-    // so they keep referencing the same objects, then persist.
-    [self setCommands:newCommands forDevice:device];
-    [settings setObject:newCommands forKey:prefsKey];
-    [Settings setKey:prefsKey with:newCommands];
-
-    // Hot-apply in memory: rebuilds the trackpadMap/magicMouseMap/
-    // recognitionMap read by the engine. Do NOT use [Settings loadSettings]:
-    // it re-reads the plist through the cfprefsd cache (stale data).
-    [Settings loadSettings2:settings];
+    [self saveCommands:newCommands forKey:prefsKey];
 
     // Edits replace every dictionary. Restore disclosure and selection by
     // position because changing a value does not change the tree structure.
@@ -1300,15 +1286,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] removeObjectAtIndex:gestureIndex];
     }
 
-    // Re-point BOTH the device global and the settings dict at the new tree
-    // so they keep referencing the same objects, then persist.
-    [self setCommands:newCommands forDevice:device];
-    [settings setObject:newCommands forKey:prefsKey];
-    [Settings setKey:prefsKey with:newCommands];
-
-    // Hot-apply in memory: rebuilds the device maps read by the engine.
-    // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
-    [Settings loadSettings2:settings];
+    [self saveCommands:newCommands forKey:prefsKey];
 
     if (isAppRow) {
         // The app count changed: reloadDeviceOutlines refreshes every outline
@@ -1415,15 +1393,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
     [newGestures insertObject:newGesture atIndex:j];
 
-    // Re-point BOTH the device global and the settings dict at the new tree
-    // so they keep referencing the same objects, then persist.
-    [self setCommands:newCommands forDevice:device];
-    [settings setObject:newCommands forKey:prefsKey];
-    [Settings setKey:prefsKey with:newCommands];
-
-    // Hot-apply in memory: rebuilds the device maps read by the engine.
-    // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
-    [Settings loadSettings2:settings];
+    [self saveCommands:newCommands forKey:prefsKey];
 
     [outlineView reloadData];
     [self expandDeviceOutlines];
@@ -1593,15 +1563,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         return;
     [newCommands addObject:newApp];
 
-    // Re-point BOTH the device global and the settings dict at the new tree
-    // so they keep referencing the same objects, then persist.
-    [self setCommands:newCommands forDevice:device];
-    [settings setObject:newCommands forKey:prefsKey];
-    [Settings setKey:prefsKey with:newCommands];
-
-    // Hot-apply in memory: rebuilds the device maps read by the engine.
-    // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
-    [Settings loadSettings2:settings];
+    [self saveCommands:newCommands forKey:prefsKey];
 
     // The app count changed: reloadDeviceOutlines refreshes every outline,
     // the empty-state placeholders and the mapping button states.
@@ -1816,15 +1778,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (newCommands == nil)
         return;
 
-    // Re-point BOTH the device global and the settings dict at the new tree
-    // so they keep referencing the same objects, then persist.
-    [self setCommands:newCommands forDevice:device];
-    [settings setObject:newCommands forKey:prefsKey];
-    [Settings setKey:prefsKey with:newCommands];
-
-    // Hot-apply in memory: rebuilds the device maps read by the engine.
-    // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
-    [Settings loadSettings2:settings];
+    [self saveCommands:newCommands forKey:prefsKey];
 
     // The whole tree changed: refresh every outline, the "(aucune config)"
     // placeholders and the button states; drop the selection (it may point
@@ -1957,7 +1911,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (sender == swAll) {
         int value = ([sender state] == NSControlStateValueOn) ? 1 : 0;
         enAll = value;
-        [settings setObject:@(value) forKey:@"enAll"];
         [Settings setKey:@"enAll" withInt:value];
         if (!enAll)
             turnOffGestures();
@@ -1965,7 +1918,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
     } else if (sender == swShowIcon) {
         int value = ([sender state] == NSControlStateValueOn) ? 1 : 0;
-        [settings setObject:@(value) forKey:@"ShowIcon"]; // refreshMenu reads the dict
         [Settings setKey:@"ShowIcon" withInt:value];
         [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
     } else if (sender == sdClickSpeed) {
@@ -1976,7 +1928,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [Settings setKey:@"Sensitivity" with:@(stvt)];
     } else if (sender == swCharRegTP) {
         enCharRegTP = ([sender state] == NSControlStateValueOn) ? 1 : 0;
-        [settings setObject:@(enCharRegTP) forKey:@"enCharRegTP"];
         [Settings setKey:@"enCharRegTP" withInt:enCharRegTP];
     } else if (sender == sdFingerSpacing) {
         charRegIndexRingDistance = [sender floatValue];

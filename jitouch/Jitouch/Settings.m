@@ -56,7 +56,6 @@ BOOL isPrefPane;
 
 @implementation Settings
 
-static int notSynchronize;
 
 + (void)noteSettingsUpdated2 {
     @autoreleasepool {
@@ -70,28 +69,16 @@ static int notSynchronize;
 }
 
 
-+ (void)setKey:(NSString*)aKey withInt:(int)aValue{
-    CFNumberRef value = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &aValue);
-    CFPreferencesSetAppValue((CFStringRef)aKey, value, appID);
-    CFRelease(value);
-    if (!notSynchronize)
-        CFPreferencesAppSynchronize(appID);
+// Keep the in-memory source used by mapping edits in sync with CFPreferences.
++ (void)setKey:(NSString *)key withInt:(int)value {
+    [self setKey:key with:@(value)];
 }
 
-+ (void)setKey:(NSString*)aKey withFloat:(float)aValue{
-    CFNumberRef value = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &aValue);
-    CFPreferencesSetAppValue((CFStringRef)aKey, value, appID);
-    CFRelease(value);
-    if (!notSynchronize)
-        CFPreferencesAppSynchronize(appID);
-}
-
-+ (void)setKey:(NSString*)aKey with:(id)aValue {
-    CFPropertyListRef value = (CFPropertyListRef)aValue;
-    CFPreferencesSetAppValue((CFStringRef)aKey, value, appID);
-    //CFRelease(value);
-    if (!notSynchronize)
-        CFPreferencesAppSynchronize(appID);
++ (void)setKey:(NSString *)key with:(id)value {
+    settings[key] = value;
+    CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, appID);
+    if (!CFPreferencesAppSynchronize(appID))
+        NSLog(@"Failed to save preference %@", key);
 }
 
 // Returns the default commands tree for a device (TRACKPAD, MAGICMOUSE or
@@ -153,52 +140,19 @@ static int notSynchronize;
     return [NSArray arrayWithObject:app1];
 }
 
-+ (void)recognitionDefault {
-    [Settings setKey:@"RecognitionCommands" with:[Settings defaultCommandsForDevice:CHARRECOGNITION]];
-}
-
-+ (void)trackpadDefault {
-    [Settings setKey:@"TrackpadCommands" with:[Settings defaultCommandsForDevice:TRACKPAD]];
-}
-
-+ (void)magicMouseDefault {
-    [Settings setKey:@"MagicMouseCommands" with:[Settings defaultCommandsForDevice:MAGICMOUSE]];
-}
-
-+ (void)createDefaultPlist {
-    notSynchronize = 1;
-
-    //General
-    [Settings setKey:@"enAll" withInt:1];
-    [Settings setKey:@"ClickSpeed" withFloat:0.25];
-    [Settings setKey:@"Sensitivity" withFloat:4.6666];
-    [Settings setKey:@"ShowIcon" withInt:1];
-    [Settings setKey:@"Revision" withInt:kCurrentRevision];
-    [Settings setKey:@"LogLevel" withInt:0];
-
-    //Trackpad
-    [Settings setKey:@"enTPAll" withInt:1];
-    [Settings setKey:@"Handed" withInt:0];
-
-    //Magic Mouse
-    [Settings setKey:@"enMMAll" withInt:1];
-    [Settings setKey:@"MMHanded" withInt:0];
-
-    //Recognition
-    [Settings setKey:@"enCharRegTP" withInt:0];
-    [Settings setKey:@"enCharRegMM" withInt:0];
-    [Settings setKey:@"charRegMouseButton" withInt:0];
-    [Settings setKey:@"charRegIndexRingDistance" withFloat:0.33];
-    [Settings setKey:@"enOneDrawing" withInt:0];
-    [Settings setKey:@"enTwoDrawing" withInt:1];
-
-    [Settings trackpadDefault];
-    [Settings magicMouseDefault];
-    [Settings recognitionDefault];
-
-    CFPreferencesAppSynchronize(appID);
-
-    notSynchronize = 0;
+// Seed only absent keys. An empty commands array or a disabled switch is a
+// user choice, including when migrating from the old preference pane.
++ (NSDictionary *)defaults {
+    return @{
+        @"enAll": @1, @"ClickSpeed": @0.25f, @"Sensitivity": @4.6666f,
+        @"ShowIcon": @1, @"Revision": @(kCurrentRevision), @"LogLevel": @0,
+        @"enTPAll": @1, @"Handed": @0, @"enMMAll": @1, @"MMHanded": @0,
+        @"enCharRegTP": @0, @"enCharRegMM": @0, @"charRegMouseButton": @0,
+        @"charRegIndexRingDistance": @0.33f, @"enOneDrawing": @0, @"enTwoDrawing": @1,
+        @"TrackpadCommands": [self defaultCommandsForDevice:TRACKPAD],
+        @"MagicMouseCommands": [self defaultCommandsForDevice:MAGICMOUSE],
+        @"RecognitionCommands": [self defaultCommandsForDevice:CHARRECOGNITION]
+    };
 }
 
 + (void)loadSettings2:(NSDictionary*)newSettings {
@@ -282,16 +236,20 @@ static int notSynchronize;
 }
 
 + (void)loadSettings {
-    NSString *plistPath = [@"~/Library/Preferences/com.jitouch.Jitouch.plist" stringByStandardizingPath];
-
-    NSData *plistXML = [[NSFileManager defaultManager] contentsAtPath:plistPath];
-    NSError *error = nil;
-    NSDictionary *newSettings = [NSPropertyListSerialization
-                             propertyListWithData:plistXML
-                             options:NSPropertyListMutableContainersAndLeaves
-                             format:NULL
-                             error:&error];
-    [Settings loadSettings2:newSettings];
+    NSDictionary *saved = (NSDictionary *)CFPreferencesCopyMultiple(NULL, appID,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    NSMutableDictionary *values = [[self defaults] mutableCopy];
+    [values removeObjectsForKeys:saved.allKeys ?: @[]];
+    if (values.count) {
+        CFPreferencesSetMultiple((CFDictionaryRef)values, NULL, appID,
+                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        if (!CFPreferencesAppSynchronize(appID))
+            NSLog(@"Failed to save default preferences");
+    }
+    if (saved) [values addEntriesFromDictionary:saved];
+    [self loadSettings2:values];
+    [values release];
+    [saved release];
 }
 
 + (void)loadSettings:(id)sender {
