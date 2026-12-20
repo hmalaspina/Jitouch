@@ -22,6 +22,8 @@ open build/Build/Products/Release/Jitouch.app
 2. Click the Jitouch menu bar icon and choose **Open Preferences…**.
 3. Hover over a gesture to preview it, or click **+** to add a mapping.
 
+To start Jitouch automatically, turn on **General → Launch at login**. Keep the app in a permanent location such as Applications before enabling it.
+
 ## License
 
 Copyright (c) Supasorn Suwajanakorn and Sukolsak Sakshuwong. All rights reserved.  

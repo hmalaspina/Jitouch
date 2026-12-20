@@ -52,6 +52,7 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 - ~~**C5** : règles par application~~ **fait** (C5a `443aefd` ajout d'apps, C5b `e76232c` suppression de règles app, C5c `6799df2` « All Applications » re-créable + bouton « Defaults » par onglet ; fallback moteur déjà en place et validé au runtime).
 - **C6** couvre les commandes spéciales. La capture de raccourcis clavier (C6a `4535e1a`) est disponible. « Open File… » (`OpenFilePath`) ouvre une application, un fichier ou un dossier. Restent « Open Website… » (`OpenURL`), les gestes à commande imposée (Move/Resize, Auto Scroll) et les panneaux d’édition avancés.
 - **Aperçu des gestes terminé**. Dans Trackpad, Magic Mouse et Recognition, survoler le nom d’un geste pendant 0,2 s pour voir le mouvement. « Add Mapping » anime le geste sélectionné. Un cercle autour d’un doigt indique un clic ou une pression. « All Unassigned Gestures » est une règle de repli sans animation. L’app compile directement `prefpane/GesturePreviewView.{h,m}`. Les tests `jitouch/Tests/run.sh --sanitize` couvrent les trois catalogues et la fermeture de la bulle au survol.
+- **Lancement automatique**. Dans General, « Launch at login » utilise `SMAppService.mainAppService`. L’état est relu quand la fenêtre reprend le focus. L’ancien LaunchAgent du prefPane reste indépendant.
 - Annexes : ajouter le family ID 111 à la liste en dur ; migration ARC (chantier lourd) ; test runtime du `launchctl` (nécessite un LaunchAgent configuré).
 
 ## Pour continuer

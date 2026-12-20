@@ -181,9 +181,6 @@ void languageChanged(CFNotificationCenterRef center, void *observer, CFStringRef
 
     [self refreshMenu];
 
-    // Move this task to prefpane instead. Starting at Sierra
-    //[self addJitouchToLoginItems];
-
     cursorWindow = [[CursorWindow alloc] init];
 
     //languageChanged(NULL, NULL, NULL, NULL, NULL);

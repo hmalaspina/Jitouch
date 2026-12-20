@@ -16,5 +16,5 @@ clang "${flags[@]}" -I. -include Jitouch_Prefix.pch -Wno-deprecated-declarations
   KeyUtility.m SizeHistory.m JitouchAppDelegate.m \
   -F"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks" \
   -framework Carbon -framework Cocoa -framework IOKit -framework ScriptingBridge \
-  -framework MultitouchSupport -o "$work/regression"
+  -framework ServiceManagement -framework MultitouchSupport -o "$work/regression"
 "$work/regression"

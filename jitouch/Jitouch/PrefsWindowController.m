@@ -11,6 +11,7 @@
 //
 
 #import "PrefsWindowController.h"
+#import <ServiceManagement/ServiceManagement.h>
 #import "Settings.h"
 #import "GestureCatalog.h"
 #import "../../prefpane/GesturePreviewView.h"
@@ -35,12 +36,12 @@
 #define kPaneInset             24.0f
 #define kCardCornerRadius      13.0f
 #define kCardPadY              2.0f
-#define kCardRowHeight         44.0f
+#define kCardRowHeight         42.0f
 #define kRowInset              14.0f
 #define kEndCaptionWidth       34.0f
 #define kSectionHeaderHeight   18.0f
 #define kSectionHeaderGap      8.0f
-#define kSectionGap            26.0f
+#define kSectionGap            20.0f
 #define kColumnTopInset        16.0f
 #define kSliderLeftX           196.0f
 #define kSliderHeight          22.0f
@@ -725,7 +726,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     CGFloat designW = [view bounds].size.width;
     CGFloat designH = [view bounds].size.height;
     CGFloat colW = designW - 2 * kPaneInset;
-    CGFloat cardJitouchH = 2 * kCardPadY + 3 * kCardRowHeight; // 3 rows
+    CGFloat cardJitouchH = 2 * kCardPadY + 4 * kCardRowHeight; // 4 rows
     CGFloat cardPairH = 2 * kCardPadY + 2 * kCardRowHeight;       // 2 rows
     CGFloat colH = (kSectionHeaderHeight + kSectionHeaderGap + cardJitouchH)
                  + (kSectionGap + kSectionHeaderHeight + kSectionHeaderGap + cardPairH)
@@ -755,7 +756,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [column addSubview:cardJitouch];
     swAll = [self addSwitchRowToCard:cardJitouch title:@"Enable gestures" rowIndex:0 cardHeight:cardJitouchH];
     swShowIcon = [self addSwitchRowToCard:cardJitouch title:@"Show menu bar icon" rowIndex:1 cardHeight:cardJitouchH];
-    loggingMode = [self addLogLevelRowToCard:cardJitouch rowIndex:2 cardHeight:cardJitouchH];
+    swLaunchAtLogin = [self addSwitchRowToCard:cardJitouch title:@"Launch at login" rowIndex:2 cardHeight:cardJitouchH];
+    swLaunchAtLogin.action = @selector(changeLaunchAtLogin:);
+    loggingMode = [self addLogLevelRowToCard:cardJitouch rowIndex:3 cardHeight:cardJitouchH];
     top += cardJitouchH + kSectionGap;
 
     // --- Section "Tracking" ---
@@ -2026,6 +2029,59 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return result;
 }
 
+#pragma mark - Launch at login
+
+// macOS owns this setting. Never persist a second copy in the gesture preferences.
+- (SMAppServiceStatus)loginItemStatus {
+    return SMAppService.mainAppService.status;
+}
+
+- (BOOL)setLaunchAtLogin:(BOOL)enabled error:(NSError **)error {
+    SMAppService *service = SMAppService.mainAppService;
+    return enabled ? [service registerAndReturnError:error] : [service unregisterAndReturnError:error];
+}
+
+- (void)openLoginItemSettings {
+    [SMAppService openSystemSettingsLoginItems];
+}
+
+- (SMAppServiceStatus)refreshLaunchAtLogin {
+    SMAppServiceStatus status = [self loginItemStatus];
+    swLaunchAtLogin.state = status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    swLaunchAtLogin.toolTip = status == SMAppServiceStatusRequiresApproval
+        ? @"Allow Jitouch in System Settings → General → Login Items & Extensions." : nil;
+    return status;
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    if (notification.object == self.window)
+        [self refreshLaunchAtLogin];
+}
+
+- (void)changeLaunchAtLogin:(NSSwitch *)sender {
+    BOOL enable = sender.state == NSControlStateValueOn;
+    SMAppServiceStatus status = [self loginItemStatus];
+    NSError *error = nil;
+    if (status != SMAppServiceStatusRequiresApproval && enable != (status == SMAppServiceStatusEnabled))
+        [self setLaunchAtLogin:enable error:&error];
+
+    status = [self refreshLaunchAtLogin];
+    if (enable == (status == SMAppServiceStatusEnabled)) return;
+    if (enable && status == SMAppServiceStatusRequiresApproval) {
+        [self openLoginItemSettings];
+        return;
+    }
+
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    alert.messageText = @"Couldn’t change Launch at login";
+    alert.informativeText = error.localizedDescription ?: @"Check Jitouch in System Settings → General → Login Items & Extensions.";
+    [alert addButtonWithTitle:@"Open System Settings"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response == NSAlertFirstButtonReturn) [self openLoginItemSettings];
+    }];
+}
+
 #pragma mark - Sync UI <-> globals
 
 - (void)refreshFromSettingsIncludingMappings:(BOOL)includeMappings {
@@ -2038,6 +2094,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)syncUIFromSettings {
+    [self refreshLaunchAtLogin];
     [swAll setState:enAll ? NSControlStateValueOn : NSControlStateValueOff];
     [swShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
     [sdClickSpeed setFloatValue:0.5f - clickSpeed];

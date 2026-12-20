@@ -1,4 +1,5 @@
 #import "Settings.h"
+#import <ServiceManagement/ServiceManagement.h>
 #import "GestureCatalog.h"
 #import "GestureView.h"
 #import "../../prefpane/GesturePreviewView.h"
@@ -84,6 +85,49 @@ static void testMenuSync(void) {
     @autoreleasepool { [controller.window close]; }
     assert(controller.window.contentView && [controller valueForKey:@"swAll"] == toggle);
     puts("PASS preferences controls synchronize with the menu and survive closing");
+}
+
+// Exercise the real switch without changing the user's login items.
+@interface TestLoginPreferences : PrefsWindowController
+@property SMAppServiceStatus status;
+@property NSInteger changes;
+@property BOOL openedSettings;
+@end
+
+@implementation TestLoginPreferences
+- (SMAppServiceStatus)loginItemStatus { return self.status; }
+- (BOOL)setLaunchAtLogin:(BOOL)enabled error:(NSError **)error {
+    self.changes++;
+    self.status = enabled ? SMAppServiceStatusEnabled : SMAppServiceStatusNotRegistered;
+    return YES;
+}
+- (void)openLoginItemSettings { self.openedSettings = YES; }
+@end
+
+static void testLaunchAtLogin(void) {
+    TestLoginPreferences *controller = [[[TestLoginPreferences alloc] initWithWindow:nil] autorelease];
+    [controller loadWindow];
+    NSSwitch *toggle = [controller valueForKey:@"swLaunchAtLogin"];
+    assert(toggle.enabled && !toggle.state && controller.changes == 0);
+    toggle.state = NSControlStateValueOn;
+    assert([toggle sendAction:toggle.action to:toggle.target]);
+    assert(controller.status == SMAppServiceStatusEnabled && toggle.state);
+    toggle.state = NSControlStateValueOff;
+    assert([toggle sendAction:toggle.action to:toggle.target]);
+    assert(controller.status == SMAppServiceStatusNotRegistered && !toggle.state);
+
+    NSNotification *focus = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:controller.window];
+    controller.status = SMAppServiceStatusRequiresApproval;
+    [controller windowDidBecomeKey:focus];
+    assert(!toggle.state && toggle.toolTip.length);
+    toggle.state = NSControlStateValueOn;
+    assert([toggle sendAction:toggle.action to:toggle.target]);
+    assert(controller.openedSettings && !toggle.state);
+    controller.status = SMAppServiceStatusEnabled;
+    [controller windowDidBecomeKey:focus];
+    assert(toggle.state && !toggle.toolTip && controller.changes == 2);
+    [controller.window close];
+    puts("PASS launch at login: toggle, approval and refresh from macOS status (simulated)");
 }
 
 @interface PrefsWindowController (PreviewTests)
@@ -327,6 +371,7 @@ int main(void) {
         testPreferences();
         testDisabledInput();
         testMenuSync();
+        testLaunchAtLogin();
         testGesturePreviews();
         testOpenFile();
         testConcurrentMappings();

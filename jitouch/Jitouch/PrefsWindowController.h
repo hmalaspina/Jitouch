@@ -14,6 +14,7 @@
     // The view hierarchy owns the controls (MRC).
     NSSwitch *swAll;
     NSSwitch *swShowIcon;
+    NSSwitch *swLaunchAtLogin;
     NSSlider *sdClickSpeed;
     NSSlider *sdSensitivity;
     NSSwitch *swCharRegTP;
