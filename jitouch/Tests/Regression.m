@@ -68,6 +68,41 @@ static void testInvalidPreferences(void) {
     puts("PASS failed preference batch rollback, warning and malformed saved settings");
 }
 
+// Each angle is one movement sample. Run the same traces through both
+// independent recognizers before and after changes to the scoring engine.
+static void testRecognition(void) {
+    initNormPdf();
+    initChars();
+    memcpy(mouseChars, chars, sizeof(chars));
+    const struct { const char *name; int count; int angles[8]; } traces[] = {
+        {"?", 0, {}}, {"Right", 2, {0, 0}}, {"Left", 2, {179, -179}},
+        {"Up", 2, {90, 90}}, {"Down", 2, {-90, -90}},
+        {"A", 2, {65, -65}}, {"M", 4, {60, -60, 60, -60}},
+        {"Z", 3, {0, -135, 0}}, {"Up-Right", 2, {90, 0}},
+        {"Right-Left", 2, {0, 180}}, {"Left-Right", 2, {180, 0}},
+        {"L", 2, {-90, 0}}, {"U", 3, {-90, 0, 90}},
+    };
+    for (size_t i = 0; i < sizeof(traces)/sizeof(traces[0]); i++) {
+        clearStep(chars);
+        clearStep(mouseChars);
+        float x = 0, y = 0, top = 0, bottom = 0, left = 0, right = 0;
+        for (int j = 0; j < traces[i].count; j++) {
+            float angle = traces[i].angles[j] * M_PI / 180;
+            assert(advanceStep(chars, angle));
+            assert(advanceStep(mouseChars, angle));
+            x += cosf(angle);
+            y += sinf(angle);
+            top = fmaxf(top, y);
+            bottom = fminf(bottom, y);
+            left = fminf(left, x);
+            right = fmaxf(right, x);
+        }
+        assert(!strcmp(traces[i].name, finalizeStep(chars, 0, 0, x, y, top, bottom, left, right)));
+        assert(!strcmp(traces[i].name, finalizeStep(mouseChars, 0, 0, x, y, top, bottom, left, right)));
+    }
+    puts("PASS character and direction traces on both input devices");
+}
+
 static void testCancelledDrawing(void) {
     initNormPdf();
     initChars();
@@ -565,6 +600,27 @@ static void testEventScheduling(void) {
     puts("PASS wake coalescing, device families, stale drawing and deferred Safari moves");
 }
 
+static void testResolutionRules(void) {
+    NSMutableDictionary *rule = [@{@"Gesture":@"Tap", @"Command":@"Local", @"Enable":@YES} mutableCopy];
+    settings[@"TrackpadCommands"] = @[
+        mappingTree(@"Global").firstObject,
+        @{@"Application":@"Word", @"Gestures":@[rule,
+             @{@"Gesture":@"All Unassigned Gestures", @"Command":@"Catch", @"Enable":@YES}]}
+    ];
+    [Settings loadSettings2:settings];
+    rule[@"Command"] = @"Changed";
+    [rule release];
+    assert([[[Settings mappingForDevice:TRACKPAD application:@"Microsoft Word" gesture:@"Tap"
+                     includeUnassigned:YES] objectForKey:@"Command"] isEqual:@"Local"]);
+    assert(![Settings mappingForDevice:TRACKPAD application:@"Microsoft Word" gesture:@"Other" includeUnassigned:NO]);
+    assert([[[Settings mappingForDevice:TRACKPAD application:@"Microsoft Word" gesture:@"Other"
+                     includeUnassigned:YES] objectForKey:@"Command"] isEqual:@"Catch"]);
+    assert(![Settings mappingForDevice:-1 application:nil gesture:@"Tap" includeUnassigned:YES]);
+    assert(![Settings mappingForDevice:3 application:nil gesture:@"Tap" includeUnassigned:NO]);
+    assert(![Settings mappingForDevice:TRACKPAD application:nil gesture:nil includeUnassigned:NO]);
+    puts("PASS application aliases, immutable mappings, catch-all priority and invalid devices");
+}
+
 static void testConcurrentMappings(void) {
     BOOL needsApplication = YES;
     settings[@"TrackpadCommands"] = @[mappingTree(@"Global").firstObject];
@@ -681,6 +737,7 @@ int main(void) {
         assert([(NSString *)appID hasPrefix:@"com.jitouch.tests."]);
         testPreferences();
         testInvalidPreferences();
+        testRecognition();
         testCancelledDrawing();
         testDisabledInput();
         testMenuSync();
@@ -693,6 +750,7 @@ int main(void) {
         testDeviceControls();
         testMappingEdits();
         testEventScheduling();
+        testResolutionRules();
         testConcurrentMappings();
         testWindows();
         testFrames();
