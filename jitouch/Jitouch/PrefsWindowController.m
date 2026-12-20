@@ -77,6 +77,27 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     return slider;
 }
 
+// Derives the display name of an .app bundle, replicating the prefpane's
+// fallback chain (prefpane/ApplicationButton.m addApplication:): localized
+// CFBundleDisplayName, then infoDictionary CFBundleDisplayName, CFBundleName,
+// CFBundleExecutable. Returns nil for unreadable bundles (callers skip them).
+static NSString *PrefsAppDisplayName(NSString *path) {
+    NSBundle *bundle = [NSBundle bundleWithPath:path];
+    NSDictionary *infoDict = [bundle localizedInfoDictionary];
+    NSString *displayName = [infoDict objectForKey:@"CFBundleDisplayName"];
+    if (!displayName) {
+        infoDict = [bundle infoDictionary];
+        displayName = [infoDict objectForKey:@"CFBundleDisplayName"];
+    }
+    if (!displayName)
+        displayName = [infoDict objectForKey:@"CFBundleName"];
+    if (!displayName)
+        displayName = [infoDict objectForKey:@"CFBundleExecutable"];
+    if (displayName && [displayName isEqualToString:@"RDC"])
+        displayName = @"Remote Desktop Connection"; // prefpane workaround
+    return displayName;
+}
+
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
 - (void)loadWindow {
@@ -114,11 +135,12 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 
     // Device tabs (Phase B/C3): config trees fed by the Settings globals.
     // Gesture rows are editable (Command popup, Enable checkbox).
-    // C4a/C4b: each tab also gets a bottom button bar with "+" (add mapping)
-    // and "−" (remove mapping) buttons, tagged with their device.
-    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" device:TRACKPAD placeholder:&trackpadPlaceholder addButton:&trackpadAddButton removeButton:&trackpadRemoveButton];
-    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton];
-    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton];
+    // C4a/C4b/C5a: each tab also gets a bottom button bar with "+" (add
+    // mapping), "−" (remove mapping) and "+ App" (add application rule)
+    // buttons, tagged with their device.
+    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" device:TRACKPAD placeholder:&trackpadPlaceholder addButton:&trackpadAddButton removeButton:&trackpadRemoveButton addAppButton:&trackpadAddAppButton];
+    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton addAppButton:&magicMouseAddAppButton];
+    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton addAppButton:&recognitionAddAppButton];
 
     [self syncUIFromSettings];
 }
@@ -192,12 +214,13 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 // Adds a tab with an NSOutlineView (2 levels: applications -> gestures).
 // Gesture rows are editable (Command popup, Enable checkbox); app rows are
 // read-only indicators (per-row cell state in willDisplayCell:).
-// C4a/C4b: a bottom button bar is added under the outline ("+" adds a mapping
-// to the target app, "−" removes the selected gesture mapping).
+// C4a/C4b/C5a: a bottom button bar is added under the outline ("+" adds a
+// mapping to the target app, "−" removes the selected gesture mapping,
+// "+ App" adds an application rule).
 // Returns the outline view (autoreleased, retained by the view hierarchy);
-// the "(aucune config)" placeholder label and the "+"/"−" buttons are
-// returned via placeholderOut / addButtonOut / removeButtonOut.
-- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut {
+// the "(aucune config)" placeholder label and the bar buttons are returned
+// via placeholderOut / addButtonOut / removeButtonOut / addAppButtonOut.
+- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut addAppButton:(NSButton **)addAppButtonOut {
     NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:label] autorelease];
     [item setLabel:label];
     NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
@@ -266,9 +289,10 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
 
-    // C4a/C4b: bottom button bar ("+" add mapping, "−" remove mapping).
-    // Also shrinks the scroll view to make room for the bar.
-    [self buildDeviceButtonBarInView:view device:device scrollView:scroll addButton:addButtonOut removeButton:removeButtonOut];
+    // C4a/C4b/C5a: bottom button bar ("+" add mapping, "−" remove mapping,
+    // "+ App" add application rule). Also shrinks the scroll view to make
+    // room for the bar.
+    [self buildDeviceButtonBarInView:view device:device scrollView:scroll addButton:addButtonOut removeButton:removeButtonOut addAppButton:addAppButtonOut];
 
     NSTextField *placeholder = PrefsLabel(@"(aucune config)", NSMakeRect(10, 140, 420, 22));
     [placeholder setAlignment:NSCenterTextAlignment];
@@ -279,19 +303,19 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     return outline;
 }
 
-// C4a/C4b: builds the bottom button bar of a device tab and shrinks the scroll
-// view above it. The bar holds the "+" button (adds a mapping to the target
-// app) on the left and the "−" button (removes the selected gesture mapping)
-// next to it, per macOS convention. Each button is tagged with its device so
-// a single action per button type (addCommand: / removeCommand:) serves all
-// three tabs.
+// C4a/C4b/C5a: builds the bottom button bar of a device tab and shrinks the
+// scroll view above it. The bar holds the "+" button (adds a mapping to the
+// target app), the "−" button (removes the selected gesture mapping) and the
+// "+ App" button (adds an application rule), in that order. Each button is
+// tagged with its device so a single action per button type (addCommand: /
+// removeCommand: / addApplication:) serves all three tabs.
 // Layout: the scroll view keeps fixed margins (width/height sizable, no
 // flexible margin) so it stays glued above the bar when the window resizes;
 // the bar sticks to the bottom of the tab (flexible top margin) and stretches
 // horizontally.
 // Returns the bar (autoreleased, retained by the view hierarchy); the buttons
-// are returned via addButtonOut / removeButtonOut.
-- (NSView *)buildDeviceButtonBarInView:(NSView *)view device:(int)device scrollView:(NSScrollView *)scroll addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut {
+// are returned via addButtonOut / removeButtonOut / addAppButtonOut.
+- (NSView *)buildDeviceButtonBarInView:(NSView *)view device:(int)device scrollView:(NSScrollView *)scroll addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut addAppButton:(NSButton **)addAppButtonOut {
     // Move the scroll view's bottom edge up to make room for the bar.
     NSRect scrollFrame = [scroll frame];
     scrollFrame.origin.y += kDeviceBarHeight + kDeviceBarGap;
@@ -321,6 +345,16 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [removeButton setEnabled:NO]; // initial state: no selection
     [bar addSubview:removeButton];
     if (removeButtonOut) *removeButtonOut = removeButton;
+
+    // "+ App" (add application rule): always enabled, no selection needed.
+    NSButton *addAppButton = [[[NSButton alloc] initWithFrame:NSMakeRect(88, 4, 60, 24)] autorelease];
+    [addAppButton setTitle:@"+ App"];
+    [addAppButton setBezelStyle:NSBezelStyleRounded];
+    [addAppButton setTag:device];
+    [addAppButton setTarget:self];
+    [addAppButton setAction:@selector(addApplication:)];
+    [bar addSubview:addAppButton];
+    if (addAppButtonOut) *addAppButtonOut = addAppButton;
 
     return bar;
 }
@@ -834,7 +868,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [cancelButton setTag:0];
     [cancelButton setKeyEquivalent:@"\033"]; // Esc cancels
     [cancelButton setTarget:self];
-    [cancelButton setAction:@selector(addPanelButton:)];
+    [cancelButton setAction:@selector(modalPanelButton:)];
     [content addSubview:cancelButton];
 
     NSButton *okButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
@@ -842,7 +876,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [okButton setKeyEquivalent:@"\r"]; // Return confirms (macOS default button)
     [okButton setTag:1];
     [okButton setTarget:self];
-    [okButton setAction:@selector(addPanelButton:)];
+    [okButton setAction:@selector(modalPanelButton:)];
     [content addSubview:okButton];
 
     // Center the panel on the preferences window.
@@ -873,20 +907,258 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     return chosen;
 }
 
-// Add panel buttons (tag 1 = Add, 0 = Cancel): both end the modal loop, the
-// return code tells them apart.
-- (void)addPanelButton:(id)sender {
+// Modal panel buttons, shared by the C4b add-mapping panel and the C5a
+// add-application panel (tag 1 = Add, 0 = Cancel): both end the modal loop,
+// the return code tells them apart.
+- (void)modalPanelButton:(id)sender {
     [NSApp stopModalWithCode:([sender tag] == 1) ? NSModalResponseOK : NSModalResponseCancel];
 }
 
-// The add panel can still be closed with Cmd-W: treat any close as Cancel so
-// the modal loop always terminates. Other windows keep the default behavior.
+// The modal panels (C4b add mapping, C5a add application) can still be closed
+// with Cmd-W: treat any close as Cancel so the modal loop always terminates.
+// Other windows keep the default behavior.
 - (BOOL)windowShouldClose:(NSWindow *)window {
-    if (window == addPanel) {
+    if (window == addPanel || window == appPanel) {
         [NSApp stopModalWithCode:NSModalResponseCancel];
         return NO;
     }
     return YES;
+}
+
+// C5a "Other…" open panel filter (NSOpenSavePanelDelegate): enable .app
+// bundles and directories — directories stay enabled so the user can still
+// navigate into folders like /Applications/Utilities, and .app bundles are
+// directories too; other files stay disabled. Only sent by our open panel.
+// The post-selection checks in runAddApplicationPanelForDevice: remain the
+// safety net if this delegate is ever not consulted.
+- (BOOL)panel:(id)sender shouldEnableURL:(NSURL *)url {
+    if (![sender isKindOfClass:[NSOpenPanel class]])
+        return YES; // not our open panel: default behavior
+    NSString *path = [url path];
+    if (path == nil)
+        return NO; // non-file URL
+    BOOL isDirectory = NO;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory)
+        return YES; // directories (including .app bundles) stay enabled
+    return [[url pathExtension] isEqualToString:@"app"];
+}
+
+#pragma mark - Add application rule (C5a)
+
+// Adds an application rule to the emitting tab's device (button tag 0/1/2,
+// single action for all three tabs). Always enabled: no selection needed.
+// Runs one modal panel to pick the application, then appends the new app dict
+// at the END of the device array (the prefpane appends; apps are not sorted)
+// through the usual C3 edit pattern.
+- (IBAction)addApplication:(id)sender {
+    int device = (int)[sender tag];
+    NSOutlineView *outlineView = [self outlineViewForDevice:device];
+    NSString *prefsKey = [self prefsKeyForDevice:device];
+    if (outlineView == nil || prefsKey == nil)
+        return;
+
+    NSDictionary *choice = [self runAddApplicationPanelForDevice:device];
+    if (choice == nil)
+        return; // cancelled, unreadable bundle, or open panel cancelled
+    NSString *name = [choice objectForKey:@"Application"];
+    NSString *path = [choice objectForKey:@"Path"];
+
+    // Re-read the tree after the modal loop (defensive, as in addCommand:).
+    // A nil tree (device key missing from the plist) starts from empty.
+    NSArray *commands = [self commandsForOutlineView:outlineView];
+    if (commands == nil)
+        commands = [NSArray array];
+
+    // Guard: a duplicate name would overwrite the engine's map entry
+    // (loadSettings2: optimize: keys the maps by application name).
+    for (NSDictionary *app in commands) {
+        if ([[app objectForKey:@"Application"] isEqualToString:name])
+            return; // silent abort
+    }
+
+    // New app rule with an empty gesture list. This is legitimate: the engine
+    // fallback (app -> "All Unassigned Gestures" -> "All Applications")
+    // applies as-is; gestures are added later with the "+" button (C4b).
+    NSMutableDictionary *newApp = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+                                   name, @"Application",
+                                   path, @"Path",
+                                   [NSMutableArray array], @"Gestures",
+                                   nil];
+
+    // Append on a deep mutable copy (see mutableCommandTreeCopy:).
+    [[commands retain] autorelease]; // keep the old tree alive across the swap
+    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
+    if (newCommands == nil)
+        return;
+    [newCommands addObject:newApp];
+
+    // Re-point BOTH the device global and the settings dict at the new tree
+    // so they keep referencing the same objects, then persist.
+    [self setCommands:newCommands forDevice:device];
+    [settings setObject:newCommands forKey:prefsKey];
+    [Settings setKey:prefsKey with:newCommands];
+
+    // Hot-apply in memory: rebuilds the device maps read by the engine.
+    // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
+    [Settings loadSettings2:settings];
+
+    // The app count changed: reloadDeviceOutlines refreshes every outline,
+    // the "(aucune config)" placeholders and the mapping button states.
+    [self reloadDeviceOutlines];
+    [self expandDeviceOutlines];
+
+    // Select the new app row and scroll it into view.
+    NSInteger newRow = [outlineView rowForItem:[newCommands lastObject]];
+    if (newRow >= 0) {
+        [outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:newRow] byExtendingSelection:NO];
+        [outlineView scrollRowToVisible:newRow];
+    }
+}
+
+// Runs the modal "Add Application" panel (same pattern as the C4b add-mapping
+// panel: single temporary NSPanel, runModalForWindow:, centered on the
+// preferences window, Cancel/Add buttons with tags). The popup lists the
+// candidate apps — "Finder" first, then every .app bundle of /Applications
+// sorted case-insensitively by display name, excluding the names already
+// present in the device tree, and "Other…" last (representedObject = nil
+// marks it; each other item carries its path as representedObject). "Other…"
+// runs an open panel to pick a .app bundle. Returns the chosen app as an
+// {Application, Path} dict, or nil when the user cancels (or the chosen
+// bundle is unreadable).
+- (NSDictionary *)runAddApplicationPanelForDevice:(int)device {
+    // Names already present in the device tree, excluded from the candidates
+    // (a duplicate would overwrite the engine's map entry).
+    NSMutableArray *existingNames = [NSMutableArray array];
+    for (NSDictionary *app in [self commandsForOutlineView:[self outlineViewForDevice:device]]) {
+        NSString *appName = [app objectForKey:@"Application"];
+        if (appName != nil)
+            [existingNames addObject:appName];
+    }
+
+    // Candidates: Finder first (fixed name/path, like the prefpane), then the
+    // /Applications bundles sorted case-insensitively by display name.
+    NSMutableArray *candidates = [NSMutableArray array];
+    if (![existingNames containsObject:@"Finder"])
+        [candidates addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                               @"Finder", @"name",
+                               @"/System/Library/CoreServices/Finder.app", @"path",
+                               nil]];
+    NSMutableArray *apps = [NSMutableArray array];
+    for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/Applications" error:NULL]) {
+        if (![[file pathExtension] isEqualToString:@"app"])
+            continue;
+        NSString *path = [@"/Applications" stringByAppendingPathComponent:file];
+        NSString *name = PrefsAppDisplayName(path);
+        if (name == nil)
+            continue; // unreadable bundle: skip
+        if ([existingNames containsObject:name])
+            continue; // already in the tree
+        [apps addObject:[NSDictionary dictionaryWithObjectsAndKeys:name, @"name", path, @"path", nil]];
+    }
+    [apps sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [[a objectForKey:@"name"] caseInsensitiveCompare:[b objectForKey:@"name"]];
+    }];
+    [candidates addObjectsFromArray:apps];
+
+    appPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 130)
+                                          styleMask:NSWindowStyleMaskTitled
+                                            backing:NSBackingStoreBuffered
+                                              defer:NO];
+    [appPanel setTitle:[NSString stringWithFormat:@"Add Application — %@", [self deviceNameForDevice:device]]];
+    [appPanel setReleasedWhenClosed:NO]; // released explicitly below
+    [appPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
+
+    NSView *content = [appPanel contentView];
+    [content addSubview:PrefsLabel(@"Application:", NSMakeRect(20, 74, 80, 22))];
+
+    appPopup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(108, 72, 252, 26) pullsDown:NO] autorelease];
+    for (NSDictionary *candidate in candidates) {
+        [appPopup addItemWithTitle:[candidate objectForKey:@"name"]];
+        [[appPopup lastItem] setRepresentedObject:[candidate objectForKey:@"path"]];
+    }
+    [appPopup addItemWithTitle:@"Other…"];
+    [[appPopup lastItem] setRepresentedObject:nil]; // marker: run an open panel
+    [content addSubview:appPopup];
+
+    NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
+    [cancelButton setTitle:@"Cancel"];
+    [cancelButton setTag:0];
+    [cancelButton setKeyEquivalent:@"\033"]; // Esc cancels
+    [cancelButton setTarget:self];
+    [cancelButton setAction:@selector(modalPanelButton:)];
+    [content addSubview:cancelButton];
+
+    NSButton *okButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
+    [okButton setTitle:@"Add"];
+    [okButton setKeyEquivalent:@"\r"]; // Return confirms (macOS default button)
+    [okButton setTag:1];
+    [okButton setTarget:self];
+    [okButton setAction:@selector(modalPanelButton:)];
+    [content addSubview:okButton];
+
+    // Center the panel on the preferences window.
+    NSWindow *prefsWindow = [self window];
+    if (prefsWindow != nil) {
+        NSRect prefsFrame = [prefsWindow frame];
+        NSRect panelFrame = [appPanel frame];
+        [appPanel setFrameOrigin:NSMakePoint(prefsFrame.origin.x + floor((prefsFrame.size.width - panelFrame.size.width) / 2.0),
+                                             prefsFrame.origin.y + floor((prefsFrame.size.height - panelFrame.size.height) / 2.0))];
+    } else {
+        [appPanel center];
+    }
+
+    [appPanel makeKeyAndOrderFront:nil];
+    NSInteger response = [NSApp runModalForWindow:appPanel];
+
+    // Copy the selection out before the teardown: the popup dies with the
+    // panel below.
+    NSString *name = nil;
+    NSString *path = nil;
+    if (response == NSModalResponseOK) {
+        NSString *selectedTitle = [appPopup titleOfSelectedItem];
+        NSString *selectedPath = [[appPopup selectedItem] representedObject];
+        if (selectedTitle != nil)
+            name = [NSString stringWithString:selectedTitle];
+        if (selectedPath != nil)
+            path = [NSString stringWithString:selectedPath];
+    }
+
+    appPopup = nil; // owned by the panel's view hierarchy
+    [appPanel orderOut:nil];
+    [appPanel setDelegate:nil]; // no delegate callbacks during teardown
+    [appPanel release]; // balanced alloc/release: temporary panel, not a singleton
+    appPanel = nil;
+
+    if (response != NSModalResponseOK || name == nil)
+        return nil; // cancelled
+
+    if (path == nil) {
+        // "Other…": pick a .app bundle with an open panel. It runs after the
+        // panel's modal loop ended, so no nested modal session; cancelling
+        // aborts cleanly.
+        NSOpenPanel *openPanel = [NSOpenPanel openPanel];
+        // The macOS 27 SDK removed allowedFileExtensions: (and filtering with
+        // UTType would require linking UniformTypeIdentifiers, out of scope
+        // here): filter .app bundles through the open panel delegate instead
+        // (panel:shouldEnableURL: below). The post-selection checks after
+        // runModal remain the safety net.
+        [openPanel setTreatsFilePackagesAsDirectories:NO]; // .app bundles shown as files
+        [openPanel setCanChooseFiles:YES];
+        [openPanel setCanChooseDirectories:NO]; // plain folders stay navigable, not choosable
+        [openPanel setAllowsMultipleSelection:NO];
+        [openPanel setDirectoryURL:[NSURL fileURLWithPath:@"/Applications" isDirectory:YES]];
+        [openPanel setDelegate:self]; // panel:shouldEnableURL: enables .app bundles only
+        if ([openPanel runModal] != NSModalResponseOK)
+            return nil; // cancelled: nothing is added
+        path = [[openPanel URL] path];
+        if (![[path pathExtension] isEqualToString:@"app"])
+            return nil; // not an application bundle (filter safety net)
+        name = PrefsAppDisplayName(path);
+        if (name == nil)
+            return nil; // unreadable bundle
+    }
+
+    return [NSDictionary dictionaryWithObjectsAndKeys:name, @"Application", path, @"Path", nil];
 }
 
 #pragma mark - Sync UI <-> globals

@@ -8,7 +8,7 @@
 
 #import <Cocoa/Cocoa.h>
 
-@interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate, NSWindowDelegate> {
+@interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate, NSWindowDelegate, NSOpenSavePanelDelegate> {
     NSTabView *mainTabView;
 
     // General tab controls
@@ -30,11 +30,12 @@
     NSTextField *magicMousePlaceholder;
     NSTextField *recognitionPlaceholder;
 
-    // C4a/C4b: "−" (remove mapping) and "+" (add mapping) buttons of the
-    // device tabs' bottom bars ("+" left of "−", macOS convention). Each
-    // button is tagged with its device (TRACKPAD/MAGICMOUSE/CHARRECOGNITION)
-    // so a single action per button type (removeCommand: / addCommand:)
-    // serves all three tabs.
+    // C4a/C4b/C5a: "−" (remove mapping), "+" (add mapping) and "+ App" (add
+    // application rule) buttons of the device tabs' bottom bars, in that
+    // order. Each button is tagged with its device
+    // (TRACKPAD/MAGICMOUSE/CHARRECOGNITION) so a single action per button
+    // type (removeCommand: / addCommand: / addApplication:) serves all three
+    // tabs. The "+ App" buttons are always enabled.
     // Not retained (MRC): buttons are owned by the view hierarchy.
     NSButton *trackpadRemoveButton;
     NSButton *magicMouseRemoveButton;
@@ -42,12 +43,17 @@
     NSButton *trackpadAddButton;
     NSButton *magicMouseAddButton;
     NSButton *recognitionAddButton;
+    NSButton *trackpadAddAppButton;
+    NSButton *magicMouseAddAppButton;
+    NSButton *recognitionAddAppButton;
 
-    // C4b: transient "Add Mapping" modal panel and its gesture popup. Only
-    // valid while the panel's modal loop runs. Not retained: the panel owns
-    // its view hierarchy and is released when the loop ends.
+    // C4b/C5a: transient modal panels ("Add Mapping", "Add Application") and
+    // their popups. Only valid while a panel's modal loop runs. Not retained:
+    // each panel owns its view hierarchy and is released when its loop ends.
     NSPanel *addPanel;
     NSPopUpButton *addGesturePopup;
+    NSPanel *appPanel;
+    NSPopUpButton *appPopup;
 }
 
 + (PrefsWindowController *)sharedController;
