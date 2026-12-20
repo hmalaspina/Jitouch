@@ -260,10 +260,13 @@
     column.width = NSWidth(list.bounds);
     [list addTableColumn:column];
     scroll.documentView = list;
+    // A nonempty source list can select row zero during its first reload.
+    // Restore the saved selection before accepting selection notifications.
+    NSInteger selected = [self.tabs indexOfTabViewItem:self.tabs.selectedTabViewItem];
     list.dataSource = self;
-    list.delegate = self;
     [list reloadData];
-    [list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [list selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
+    list.delegate = self;
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
@@ -271,8 +274,8 @@
 }
 
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
-    NSArray *symbols = @[@"gearshape.fill", @"rectangle.and.hand.point.up.left", @"magicmouse.fill", @"pencil.and.outline"];
-    NSArray *colors = @[NSColor.systemGrayColor, NSColor.systemBlueColor, NSColor.systemTealColor, NSColor.systemPurpleColor];
+    NSArray *symbols = @[@"gearshape.fill", @"rectangle.and.hand.point.up.left", @"magicmouse.fill", @"pencil.and.outline", @"info.circle.fill"];
+    NSArray *colors = @[NSColor.systemGrayColor, NSColor.systemBlueColor, NSColor.systemTealColor, NSColor.systemPurpleColor, NSColor.systemIndigoColor];
     NSTableCellView *cell = [[[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, tableView.rowHeight)] autorelease];
     NSImageView *icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbols[row] accessibilityDescription:nil]];
     icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
@@ -298,6 +301,8 @@
     if (list.selectedRow < 0) return;
     [self.tabs selectTabViewItemAtIndex:list.selectedRow];
     self.view.window.title = self.tabs.selectedTabViewItem.label;
+    NSString *identifier = self.tabs.selectedTabViewItem.identifier;
+    if (![settings[@"LastTab"] isEqual:identifier]) [Settings setKey:@"LastTab" with:identifier];
 }
 
 @end
@@ -632,7 +637,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton addAppButton:&magicMouseAddAppButton defaultsButton:&magicMouseDefaultsButton];
     recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton addAppButton:&recognitionAddAppButton defaultsButton:&recognitionDefaultsButton];
 
-    [mainTabView selectTabViewItemAtIndex:0];
+    [self addAboutTab];
+    NSString *lastTab = settings[@"LastTab"];
+    if ([lastTab isEqual:@"Characters"]) lastTab = @"Recognition";
+    NSInteger index = [mainTabView indexOfTabViewItemWithIdentifier:lastTab ?: @"General"];
+    [mainTabView selectTabViewItemAtIndex:index == NSNotFound ? 0 : index];
+    window.title = mainTabView.selectedTabViewItem.label;
     PrefsSidebarController *sidebar = [[[PrefsSidebarController alloc] init] autorelease];
     sidebar.tabs = mainTabView;
     NSSplitViewController *split = [[[NSSplitViewController alloc] init] autorelease];
@@ -647,6 +657,41 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [window setContentSize:contentRect.size];
     [window center];
     [self syncUIFromSettings];
+}
+
+- (void)addAboutTab {
+    NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:@"About"] autorelease];
+    item.label = @"About";
+    NSView *view = [[[NSView alloc] initWithFrame:mainTabView.bounds] autorelease];
+    item.view = view;
+    [mainTabView addTabViewItem:item];
+
+    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [icon.widthAnchor constraintEqualToConstant:96].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:96].active = YES;
+    NSTextField *title = [NSTextField labelWithString:@"Jitouch"];
+    title.font = [NSFont boldSystemFontOfSize:22];
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSTextField *build = [NSTextField labelWithString:version ? [@"Version " stringByAppendingString:version] : @""];
+    build.textColor = NSColor.secondaryLabelColor;
+    NSTextField *credits = [NSTextField labelWithString:
+        @"Supasorn Suwajanakorn · Sukolsak Sakshuwong · Aaron Kollasch\n"
+         "Wei-Lung Dustin Tseng · Pakawat Phalitnonkiat · Matthew Green\n"
+         "Benedikt Greipl · Glenn Hessel · Bob Madsen"];
+    credits.alignment = NSTextAlignmentCenter;
+    credits.font = [NSFont systemFontOfSize:12];
+    NSTextField *site = [NSTextField labelWithAttributedString:[[[NSAttributedString alloc]
+        initWithString:@"www.jitouch.com" attributes:@{NSLinkAttributeName:[NSURL URLWithString:@"https://www.jitouch.com/"]}] autorelease]];
+    site.selectable = YES;
+    NSStackView *stack = [NSStackView stackViewWithViews:@[icon, title, build, credits, site]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeCenterX;
+    stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [view addSubview:stack];
+    [stack.centerXAnchor constraintEqualToAnchor:view.centerXAnchor].active = YES;
+    [stack.centerYAnchor constraintEqualToAnchor:view.centerYAnchor].active = YES;
 }
 
 #pragma mark - General tab cards (UI-2, System Settings / Liquid Glass style)
@@ -1052,6 +1097,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     enableCol.resizingMask = NSTableColumnUserResizingMask;
     [outline addTableColumn:enableCol];
 
+    outline.target = self;
+    outline.doubleAction = @selector(changeGesture:);
     [outline setOutlineTableColumn:gestureCol];
     [outline setDelegate:self];
     [outline setDataSource:self];
@@ -1286,16 +1333,16 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         cell = [[[cellClass alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight)] autorelease];
         cell.identifier = identifier;
         NSControl *control;
-        if (isName || isApp) {
+        if (isApp && !isName) {
+            NSButton *button = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleAppGestures:)];
+            button.controlSize = NSControlSizeSmall;
+            button.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
+            control = button;
+        } else if (isName) {
             NSTextField *label = [NSTextField wrappingLabelWithString:@""];
-            label.maximumNumberOfLines = isName ? 2 : 1;
+            label.maximumNumberOfLines = 2;
             label.selectable = NO;
-            label.font = isName ? [NSFont systemFontOfSize:13 weight:isApp ? NSFontWeightSemibold : NSFontWeightRegular]
-                                : [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
-            if (!isName) {
-                label.alignment = NSTextAlignmentCenter;
-                label.textColor = NSColor.secondaryLabelColor;
-            }
+            label.font = [NSFont systemFontOfSize:13 weight:isApp ? NSFontWeightSemibold : NSFontWeightRegular];
             cell.textField = label;
             control = label;
         } else if (isCommand) {
@@ -1348,8 +1395,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         NSUInteger active = 0;
         for (NSDictionary *entry in gestures)
             if ([entry[@"Enable"] boolValue]) active++;
-        cell.textField.stringValue = [NSString stringWithFormat:@"%lu / %lu", (unsigned long)active, (unsigned long)gestures.count];
-        cell.toolTip = @"Enabled gestures / total gestures";
+        NSButton *button = cell.subviews.firstObject;
+        button.title = [NSString stringWithFormat:@"%lu / %lu", (unsigned long)active, (unsigned long)gestures.count];
+        button.enabled = gestures.count > 0;
+        button.toolTip = active < gestures.count ? @"Enable all gestures" : @"Disable all gestures";
+        button.accessibilityLabel = [NSString stringWithFormat:@"%@ for %@", button.toolTip, item[@"Application"]];
     } else if (isCommand) {
         NSPopUpButton *popup = cell.subviews.firstObject;
         NSMenu *menu = [(PrefsCommandColumn *)column commands];
@@ -1474,7 +1524,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSDictionary *item = [outlineView itemAtRow:row];
     if (!item || item[@"Gestures"]) return;
 
-    NSString *prefsKey = [self prefsKeyForDevice:device];
     // Keep the row alive if a settings notification arrives during a modal panel.
     NSArray *commands = [[[self commandsForOutlineView:outlineView] retain] autorelease];
     BOOL isCommand = [sender isKindOfClass:[NSPopUpButton class]];
@@ -1541,8 +1590,33 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [newGesture setObject:newValue forKey:@"Enable"];
     }
 
-    [self saveCommands:newCommands forKey:prefsKey];
+    if (shortcut) {
+        PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
+        [self rememberShortcut:newGesture inMenu:column.commands];
+    }
+    [self saveEditedRows:newCommands inOutline:outlineView];
+}
 
+- (void)toggleAppGestures:(NSButton *)sender {
+    NSOutlineView *outline = [self outlineViewForDevice:(int)sender.tag];
+    NSInteger row = [outline rowForView:sender];
+    if (row < 0) return;
+    NSDictionary *app = [outline itemAtRow:row];
+    NSArray *commands = [self commandsForOutlineView:outline];
+    NSUInteger index = [commands indexOfObjectIdenticalTo:app];
+    if (index == NSNotFound || ![app[@"Gestures"] count]) return;
+    BOOL enable = NO;
+    for (NSDictionary *entry in app[@"Gestures"])
+        if (![entry[@"Enable"] boolValue]) { enable = YES; break; }
+    NSMutableArray *updated = [self mutableCommandTreeCopy:commands];
+    if (!updated) return;
+    for (NSMutableDictionary *entry in updated[index][@"Gestures"])
+        entry[@"Enable"] = @(enable);
+    [self saveEditedRows:updated inOutline:outline];
+}
+
+- (void)saveEditedRows:(NSArray *)newCommands inOutline:(NSOutlineView *)outlineView {
+    NSArray *commands = [self commandsForOutlineView:outlineView];
     // Edits replace every dictionary. Restore disclosure and selection by
     // position because changing a value does not change the tree structure.
     NSMutableIndexSet *expanded = [NSMutableIndexSet indexSet];
@@ -1550,10 +1624,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         if ([outlineView isItemExpanded:commands[i]]) [expanded addIndex:i];
     NSIndexSet *selection = [[outlineView.selectedRowIndexes copy] autorelease];
     NSPoint origin = outlineView.visibleRect.origin;
-    if (shortcut) {
-        PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
-        [self rememberShortcut:newGesture inMenu:column.commands];
-    }
+    [self saveCommands:newCommands forKey:[self prefsKeyForDevice:[self deviceForOutlineView:outlineView]]];
     [outlineView reloadData];
     [expanded enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
         [outlineView expandItem:newCommands[index]];
@@ -1708,61 +1779,51 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return @"";
 }
 
-// Adds a mapping to the target app of the emitting tab (device identified by
-// the button's tag, 0/1/2, so a single action serves all three tabs). The
-// target app is the selected app row, or the parent app of the selected
-// gesture row; empty selections and fully mapped apps are ignored (the button
-// is disabled in those cases anyway). One modal panel picks the gesture, then
-// the new mapping is inserted at its sorted allGestures position (prefpane
-// algorithm) through the usual C3 edit pattern.
 - (IBAction)addCommand:(id)sender {
-    int device = (int)[sender tag];
-    NSOutlineView *outlineView = [self outlineViewForDevice:device];
-    if (outlineView == nil)
-        return;
+    NSOutlineView *outline = [self outlineViewForDevice:(int)[sender tag]];
+    [self pickGestureInOutline:outline replacing:nil];
+}
 
-    NSDictionary *targetApp = [self targetAppForOutlineView:outlineView];
-    if (targetApp == nil)
-        return; // no selection: no target app (button disabled anyway)
+- (void)changeGesture:(NSOutlineView *)outline {
+    if (outline.clickedRow < 0 || outline.clickedColumn != [outline columnWithIdentifier:@"Gesture"]) return;
+    NSDictionary *item = [outline itemAtRow:outline.clickedRow];
+    if (item[@"Gesture"]) [self pickGestureInOutline:outline replacing:item];
+}
 
-    NSArray *unmapped = [self unmappedGesturesForApp:targetApp device:device];
-    if ([unmapped count] == 0)
-        return; // every gesture is already mapped (button disabled anyway)
+- (void)pickGestureInOutline:(NSOutlineView *)outlineView replacing:(NSDictionary *)old {
+    int device = [self deviceForOutlineView:outlineView];
+    NSDictionary *app = old ? [outlineView parentForItem:old] : [self targetAppForOutlineView:outlineView];
+    if (!app) return;
+    NSArray *commands = [[[self commandsForOutlineView:outlineView] retain] autorelease];
+    NSUInteger appIndex = [commands indexOfObjectIdenticalTo:app];
+    if (appIndex == NSNotFound) return;
+    NSArray *choices = [self unmappedGesturesForApp:app device:device];
+    if (!choices.count) return;
+    if (old) choices = [@[old[@"Gesture"]] arrayByAddingObjectsFromArray:choices];
+    NSString *gestureName = [self runMappingPanelForDevice:device gestures:choices appName:app[@"Application"] editing:old != nil];
+    if (!gestureName || [gestureName isEqual:old[@"Gesture"]] || commands != [self commandsForOutlineView:outlineView]) return;
 
-    NSString *gestureName = [self runAddMappingPanelForDevice:device
-                                             unmappedGestures:unmapped
-                                                     appName:[targetApp objectForKey:@"Application"]];
-    if (gestureName == nil)
-        return; // user cancelled
-
-    // Re-resolve the selection and the tree after the modal loop so no stale
-    // pointer is ever used (nothing can change while the panel runs, but stay
-    // defensive, like the prefpane which re-scans after its sheet).
-    targetApp = [self targetAppForOutlineView:outlineView];
-    NSString *prefsKey = [self prefsKeyForDevice:device];
-    NSArray *commands = [self commandsForOutlineView:outlineView];
-    if (targetApp == nil || prefsKey == nil || commands == nil)
-        return;
-    NSUInteger appIndex = [commands indexOfObjectIdenticalTo:targetApp];
-    if (appIndex == NSNotFound)
-        return;
-
-    NSString *initialCommand = [GestureCatalog fixedCommandForGesture:gestureName device:device] ?: @"-";
-    NSMutableDictionary *newGesture = [NSMutableDictionary dictionaryWithObjectsAndKeys:
-                                       gestureName, @"Gesture",
-                                       initialCommand, @"Command",
-                                       [NSNumber numberWithBool:YES], @"IsAction",
-                                       [NSNumber numberWithUnsignedInteger:0], @"ModifierFlags",
-                                       [NSNumber numberWithUnsignedShort:0], @"KeyCode",
-                                       [NSNumber numberWithInt:NSControlStateValueOn], @"Enable",
-                                       nil];
-
-    // Apply the insertion on a deep mutable copy (see mutableCommandTreeCopy:).
-    [[commands retain] autorelease]; // keep the old tree alive across the swap
     NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
-    if (newCommands == nil)
-        return;
-    NSMutableArray *newGestures = [[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"];
+    if (!newCommands) return;
+    NSMutableArray *newGestures = newCommands[appIndex][@"Gestures"];
+    if (old) {
+        NSUInteger index = [app[@"Gestures"] indexOfObjectIdenticalTo:old];
+        if (index == NSNotFound) return;
+        [newGestures removeObjectAtIndex:index];
+    }
+
+    NSString *fixed = [GestureCatalog fixedCommandForGesture:gestureName device:device];
+    NSMutableDictionary *newGesture;
+    if (old && !fixed && ![GestureCatalog fixedCommandForGesture:old[@"Gesture"] device:device]) {
+        newGesture = [[old mutableCopy] autorelease];
+        newGesture[@"Gesture"] = gestureName;
+    } else {
+        newGesture = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"Gesture":gestureName, @"Command":fixed ?: @"-", @"IsAction":@YES,
+            @"ModifierFlags":@0, @"KeyCode":@0, @"Enable":old[@"Enable"] ?: @YES
+        }];
+    }
+    NSString *prefsKey = [self prefsKeyForDevice:device];
 
     // Sorted insertion by allGestures index, same algorithm as the prefpane
     // (TrackpadTab.m commitCommandSheet:): scan the existing gestures and
@@ -1797,14 +1858,14 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // popup listing the unmapped gestures in allGestures order, plus Cancel/Add
 // buttons, centered on the preferences window. Returns the chosen gesture
 // name (autoreleased), or nil when the user cancels.
-- (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)unmapped appName:(NSString *)appName {
+- (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)unmapped appName:(NSString *)appName editing:(BOOL)editing {
     PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
     CGFloat previewHeight = NSHeight(preview.frame);
     addPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150 + previewHeight)
                                           styleMask:NSWindowStyleMaskTitled
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
-    [addPanel setTitle:[NSString stringWithFormat:@"Add Mapping — %@", [self deviceNameForDevice:device]]];
+    [addPanel setTitle:[NSString stringWithFormat:@"%@ Mapping — %@", editing ? @"Edit" : @"Add", [self deviceNameForDevice:device]]];
     [addPanel setReleasedWhenClosed:NO]; // released explicitly below
     [addPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
 
@@ -1843,7 +1904,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [content addSubview:cancelButton];
 
     NSButton *okButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
-    [okButton setTitle:@"Add"];
+    [okButton setTitle:editing ? @"Save" : @"Add"];
     [okButton setKeyEquivalent:@"\r"]; // Return confirms (macOS default button)
     [okButton setTag:1];
     [okButton setTarget:self];

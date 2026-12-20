@@ -176,7 +176,8 @@ static void testAccessibilityHelp(void) {
 }
 
 @interface PrefsWindowController (PreviewTests)
-- (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)names appName:(NSString *)app;
+- (void)pickGestureInOutline:(NSOutlineView *)outline replacing:(NSDictionary *)old;
+- (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)names appName:(NSString *)app editing:(BOOL)editing;
 @end
 
 static NSEvent *hoverEvent(NSEventType type, NSView *view) {
@@ -208,7 +209,7 @@ static void testGesturePreviews(void) {
             }
             [NSApp stopModalWithCode:NSModalResponseCancel];
         }];
-        assert(![controller runAddMappingPanelForDevice:device unmappedGestures:names appName:@"Test"]);
+        assert(![controller runMappingPanelForDevice:device gestures:names appName:@"Test" editing:NO]);
     }
     [[controller valueForKey:@"mainTabView"] selectTabViewItemAtIndex:2];
     [controller refreshFromSettingsIncludingMappings:YES];
@@ -265,7 +266,7 @@ static void selectCommand(NSOutlineView *outline, NSString *title) {
 @property (copy) NSString *gesture;
 @end
 @implementation TestMappingPreferences
-- (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)names appName:(NSString *)app {
+- (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)names appName:(NSString *)app editing:(BOOL)editing {
     assert([names containsObject:self.gesture]);
     return self.gesture;
 }
@@ -308,6 +309,37 @@ static void testDeviceControls(void) {
     setDeviceControl(controls[@"enOneDrawing"], 0);
     assert(!enOneDrawing && enTwoDrawing && !enCharRegMM);
     puts("PASS device controls: independent switches, handedness, drawing modes and mouse button");
+}
+
+static void testMappingEdits(void) {
+    [Settings setKey:@"LastTab" with:@"Characters"];
+    [Settings setKey:@"RecognitionCommands" with:@[@{@"Application":@"All Applications", @"Gestures":@[
+        @{@"Gesture":@"A", @"Command":@"Launch Finder", @"IsAction":@YES, @"Enable":@YES},
+        @{@"Gesture":@"B", @"Command":@"Open", @"IsAction":@YES, @"Enable":@NO, @"OpenURL":@"https://example.org"}
+    ]}]];
+    [Settings loadSettings2:settings];
+    TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
+    [controller loadWindow];
+    NSTabView *tabs = [controller valueForKey:@"mainTabView"];
+    assert([tabs.selectedTabViewItem.identifier isEqual:@"Recognition"]);
+    [controller refreshFromSettingsIncludingMappings:YES];
+    NSOutlineView *outline = [controller valueForKey:@"recognitionOutlineView"];
+    controller.gesture = @"C";
+    [controller pickGestureInOutline:outline replacing:[outline itemAtRow:2]];
+    assert([[outline itemAtRow:2][@"Gesture"] isEqual:@"C"]);
+    assert([[outline itemAtRow:2][@"OpenURL"] isEqual:@"https://example.org"]);
+    assert(![[outline itemAtRow:2][@"Enable"] boolValue]);
+    NSInteger column = [outline columnWithIdentifier:@"Enable"];
+    for (int i = 0; i < 2; i++) {
+        NSView *cell = [outline viewAtColumn:column row:0 makeIfNecessary:YES];
+        NSButton *button = cell.subviews.firstObject;
+        assert([button sendAction:button.action to:button.target]);
+        assert([[outline itemAtRow:1][@"Enable"] boolValue] == (i == 0));
+        assert([[outline itemAtRow:2][@"Enable"] boolValue] == (i == 0));
+    }
+    [controller.window close];
+    [Settings setKey:@"LastTab" with:@"General"];
+    puts("PASS mapping edits: last tab, gesture replacement and grouped enablement");
 }
 
 static void testFixedCommands(void) {
@@ -558,6 +590,7 @@ int main(void) {
         testFixedCommands();
         testCalibration();
         testDeviceControls();
+        testMappingEdits();
         testConcurrentMappings();
         testWindows();
         testFrames();
