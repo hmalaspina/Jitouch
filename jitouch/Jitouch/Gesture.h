@@ -12,6 +12,7 @@
 - (id)init;
 
 - (void)reload;
+- (void)retryEventTapIfNeeded;
 
 @end
 

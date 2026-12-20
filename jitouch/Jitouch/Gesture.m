@@ -10,6 +10,7 @@
 #import <math.h>
 #import <unistd.h>
 #import <os/lock.h>
+#import <stdatomic.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
@@ -138,7 +139,13 @@ static AXUIElementRef systemWideElement = NULL;
 static CFMachPortRef eventTap;
 static BOOL recreatingEventTap;
 
-static _Atomic(int) quickTabSwitching;
+// Zero means inactive. A new thumb contact gets a new session number.
+static _Atomic(unsigned) quickTabSwitching;
+static _Atomic(BOOL) tabSelectionPending;
+static BOOL thumbMiddleDown;
+static os_unfair_lock thumbButtonLock = OS_UNFAIR_LOCK_INIT;
+static _Atomic(unsigned) mouseGeneration;
+static void postMiddleButton(CGEventType type);
 
 static _Atomic(int) middleClickFlag, magicMouseThreeFingerFlag;
 static _Atomic(int) trackpadNFingers, trackpadClicked;
@@ -197,6 +204,7 @@ static _Atomic(int) isTrackpadRecognizing, isMouseRecognizing;
 static _Atomic(int) cancelTrackpadRecognition;
 // Mouse drawing and its timer belong to the main event tap.
 static BOOL mouseDrawingCancelled;
+static unsigned mouseStroke;
 static NSTimer *mouseHintTimer;
 static _Atomic(unsigned) gestureGeneration;
 static int freePass;
@@ -249,7 +257,7 @@ static double inputTime(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9;
 }
 
-static void turnOffTrackpad() {
+static void turnOffTrackpad(void) {
     trackpadNFingers = 0;
     trackpadClicked = 0;
     trackpadHasTwoFingers = NO;
@@ -259,7 +267,19 @@ static void turnOffTrackpad() {
     moveResizeFlag = shouldExitMoveResize = 0;
 }
 
-static void turnOffMagicMouse() {
+static void releaseThumbButton(void) {
+    os_unfair_lock_lock(&thumbButtonLock);
+    if (thumbMiddleDown) {
+        thumbMiddleDown = NO;
+        postMiddleButton(kCGEventOtherMouseUp);
+        simulating = 0;
+    }
+    os_unfair_lock_unlock(&thumbButtonLock);
+}
+
+static void turnOffMagicMouse(void) {
+    mouseGeneration++;
+    releaseThumbButton();
     middleClickFlag = 0;
     magicMouseThreeFingerFlag = 0;
     simulating = 0;
@@ -268,9 +288,10 @@ static void turnOffMagicMouse() {
     [cursorWindow orderOut:nil];
 }
 
-static void turnOffCharacters() {
+static void turnOffCharacters(void) {
     stopMouseHint();
     mouseDrawingCancelled = YES;
+    mouseStroke++;
     @autoreleasepool {
     [gestureWindow clear];
     [gestureWindow orderOut:nil];
@@ -281,7 +302,7 @@ static void turnOffCharacters() {
     freePass = 0;
 }
 
-void turnOffGestures() {
+void turnOffGestures(void) {
     gestureGeneration++;
     turnOffTrackpad();
     turnOffMagicMouse();
@@ -416,7 +437,7 @@ static int setWindowSize2(CFTypeRef window, CGFloat x, CGFloat y, CGFloat baseX,
     if (!getWindowSize(window, &appW, &appH)) return 0;
     return setWindowSize(window, appW+x-baseX, appH+y-baseY);
 }
-static void maximizeForemostWindow() {
+static void maximizeForemostWindow(void) {
     CFTypeRef winRef = getForemostApp();
     if (winRef) {
         // macOS 27 port: skip our own windows before pressing the zoom button
@@ -433,7 +454,7 @@ static void maximizeForemostWindow() {
         CFRelease(winRef);
     }
 }
-static void minimizeForemostWindow() {
+static void minimizeForemostWindow(void) {
     CFTypeRef winRef = getForemostApp();
     if (winRef) {
         // macOS 27 port: skip our own windows before pressing the minimize
@@ -589,7 +610,11 @@ static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
 }
 
 static _Atomic(CGFloat) findTabGroup_lx;
-static void findTabGroup2(CFTypeRef windowRef, float cx, float cy) {
+static BOOL tabSelectionActive(unsigned session) {
+    return enAll && (!session || (enMMAll && quickTabSwitching == session));
+}
+
+static void findTabGroup2(CFTypeRef windowRef, float cx, unsigned session) {
     CFTypeRef tmp, tmp2;
     float tabY = 0.0;
     int flag = 1;
@@ -613,7 +638,7 @@ static void findTabGroup2(CFTypeRef windowRef, float cx, float cy) {
                         if (!getWindowPos(theMenu, &x, &y) || !getWindowSize(theMenu, &w, &h)) continue;
                         tabY = y;
                         if (cx >= x && cx < x+w) {
-                            if (fabs(findTabGroup_lx - x) > 10) {
+                            if (fabs(findTabGroup_lx - x) > 10 && tabSelectionActive(session)) {
                                 AXUIElementPerformAction(theMenu, kAXPressAction);
                                 flag = 0;
                             }
@@ -628,12 +653,13 @@ static void findTabGroup2(CFTypeRef windowRef, float cx, float cy) {
         CFRelease(tmp);
     }
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!tabSelectionActive(session)) return;
         NSRect scr = [[NSScreen mainScreen] frame];
         [cursorWindow setFrameOrigin:NSMakePoint(cx - 31, scr.size.height - tabY - 20)];
     });
 }
 
-static int selectSafariTab() {
+static int selectSafariTab(unsigned session) {
     CGFloat x, y;
     int ret = 0;
     getMousePosition(&x, &y);
@@ -651,7 +677,7 @@ static int selectSafariTab() {
             if (processName && CFStringCompare(processName, CFSTR("Safari"), 0) == kCFCompareEqualTo) {
 
                 AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef);
-                findTabGroup2(windowRef ?: focusedElement, x, y);
+                findTabGroup2(windowRef ?: focusedElement, x, session);
                 ret = 1;
                 CFSafeRelease(windowRef);
             }
@@ -662,7 +688,7 @@ static int selectSafariTab() {
     return ret;
 }
 
-static CFTypeRef axuiUnderMouse() {
+static CFTypeRef axuiUnderMouse(void) {
     CGFloat x, y;
     AXUIElementRef focusedElement = nil;
     getMousePosition(&x, &y);
@@ -671,7 +697,7 @@ static CFTypeRef axuiUnderMouse() {
     return focusedElement;
 }
 
-static BOOL isMouseOnEmptySpace() {
+static BOOL isMouseOnEmptySpace(void) {
     BOOL ret = NO;
     CFTypeRef axui = axuiUnderMouse();
     NSString *application = nameOfAxui(axui);
@@ -693,6 +719,10 @@ static BOOL isMouseOnEmptySpace() {
 }
 
 static NSString* commandForGesture(NSString *gesture, int device) {
+    BOOL needsApplication;
+    NSString *global = [Settings globalCommandForGesture:gesture device:device needsApplication:&needsApplication];
+    if (!needsApplication) return global;
+
     CFTypeRef axui = axuiUnderMouse();
     NSString *application = nameOfAxui(axui);
 
@@ -707,7 +737,7 @@ static NSString* commandForGesture(NSString *gesture, int device) {
 }
 
 
-static void dispatchCommand(NSString *gesture, int device) {
+static dispatch_queue_t commandQueue(void) {
     // Window history and multi-event keyboard commands must be ordered.
     static dispatch_queue_t queue;
     static dispatch_once_t once;
@@ -715,16 +745,23 @@ static void dispatchCommand(NSString *gesture, int device) {
         queue = dispatch_queue_create("com.jitouch.commands",
             dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     });
-    unsigned generation = gestureGeneration;
-    dispatch_async(queue, ^{
+    return queue;
+}
+
+static void dispatchCommandForGeneration(NSString *gesture, int device, unsigned generation) {
+    dispatch_async(commandQueue(), ^{
         if (generation != gestureGeneration || !enAll || (device == TRACKPAD && !enTPAll) || (device == MAGICMOUSE && !enMMAll)) return;
         NSDate *start = [NSDate date];
-        doCommand(gesture, device);
+        doCommand(gesture, device, generation);
         NSTimeInterval timeInterval = -[start timeIntervalSinceNow];
         if (device >= 0 && device < sizeof(deviceTypeName) / sizeof(deviceTypeName[0]) && logLevel >= LOG_LEVEL_INFO) NSLog(@"Gesture for %@ took %f s", deviceTypeName[device], timeInterval);
     });
 }
 
+
+static void dispatchCommand(NSString *gesture, int device) {
+    dispatchCommandForGeneration(gesture, device, gestureGeneration);
+}
 
 static BOOL confirmAppleScript(NSString *path) {
     static BOOL prompting;
@@ -766,7 +803,7 @@ static void openGestureTarget(NSString *path, unsigned generation) {
     }
 }
 
-static void doCommand(NSString *gesture, int device) {
+static void doCommand(NSString *gesture, int device, unsigned generation) {
     CFTypeRef axui;
     if (device == CHARRECOGNITION) {
         axui = getForemostApp();
@@ -777,7 +814,7 @@ static void doCommand(NSString *gesture, int device) {
 
     NSDictionary *commandDict = [Settings mappingForDevice:device application:application
                                                    gesture:gesture includeUnassigned:YES];
-    if (commandDict) {
+    if (commandDict && enAll && generation == gestureGeneration) {
         CGFloat x, y;
         getMousePosition(&x, &y);
         if ([[commandDict objectForKey:@"IsAction"] boolValue]) {
@@ -807,7 +844,7 @@ static void doCommand(NSString *gesture, int device) {
                 CFRelease(ev);
             } else if ([command isEqualToString:@"Select Tab Above Cursor"]) {
                 findTabGroup_lx = -99999;
-                selectSafariTab();
+                selectSafariTab(0);
             } else if ([command isEqualToString:@"Full Screen"]) {
                 CFTypeRef tmpRef = nil;
                 if (device != CHARRECOGNITION)
@@ -1020,7 +1057,6 @@ static void doCommand(NSString *gesture, int device) {
             } else if ([command isEqualToString:@"Brightness Down"]) {
                 [keyUtil simulateSpecialKey:NX_KEYTYPE_BRIGHTNESS_DOWN];
             } else {
-                unsigned generation = gestureGeneration;
                 NSString *path = commandDict[@"OpenFilePath"];
                 if (path) {
                     dispatch_async(dispatch_get_main_queue(), ^{ openGestureTarget(path, generation); });
@@ -1054,7 +1090,7 @@ static void doCommand(NSString *gesture, int device) {
     CFSafeRelease(axui);
 }
 
-static void setCursorWindowAtMouse() {
+static void setCursorWindowAtMouse(void) {
     CGEventRef ourEvent = CGEventCreate(NULL);
     CGPoint location = CGEventGetUnflippedLocation(ourEvent);
     CFRelease(ourEvent);
@@ -2189,7 +2225,7 @@ static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, 
     }
 
     if (enAll && enTPAll) {
-        if (enCharRegTP) {
+        if (enCharRegTP && !isMouseRecognizing) {
             // IMPORTANT : DO NOT CHANGE ORDER
             if (enTwoDrawing)
                 trackpadRecognizerTwo(data, nFingers, timestamp);
@@ -2727,81 +2763,85 @@ static void gestureMagicMouseTwoFixOneSlide(Finger *data, int nFingers, double t
     }
 }
 
-static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
-    static int type = 0;
-    int tb = 0;
-    int ret = 0;
-    if (nFingers > 0) {
-        for (int i = 1; i < nFingers; i++)
-            if (data[i].py < data[tb].py)
-                tb = i;
+// AX queries can block on Safari. Keep at most one follow-up queued and
+// sample the latest pointer position when the worker is ready.
+static void requestTabSelection(void) {
+    if (atomic_exchange(&tabSelectionPending, YES)) return;
+    dispatch_async(commandQueue(), ^{
+        tabSelectionPending = NO;
+        unsigned session = quickTabSwitching;
+        if (!session || !tabSelectionActive(session)) return;
+        static unsigned lastSession;
+        BOOL first = session != lastSession;
+        if (first) findTabGroup_lx = -99999;
+        if (!selectSafariTab(session) || !first) return;
+        lastSession = session;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!tabSelectionActive(session)) return;
+            cursorImageType = 2;
+            [cursorWindow display];
+            [cursorWindow setLevel:NSScreenSaverWindowLevel];
+            [cursorWindow makeKeyAndOrderFront:nil];
+        });
+    });
+}
 
-        if (data[tb].py <= 0.6 && data[tb].px <= 0.15) {
-            if (type == 0) {
-                if ([commandForGesture(@"Thumb", MAGICMOUSE) isEqualToString:@"Quick Tab Switching"]) {
-                    findTabGroup_lx = -99999;
-                    if (selectSafariTab()) { // mouse is on Safari
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (!enAll || !enMMAll) return;
-                            cursorImageType = 2;
-                            [cursorWindow display];
-                            [cursorWindow setLevel:NSScreenSaverWindowLevel];
-                            [cursorWindow makeKeyAndOrderFront:nil];
-                        });
-                        type = 1;
-                        quickTabSwitching = 1;
-                    }
-                } else if ([commandForGesture(@"Thumb", MAGICMOUSE) isEqualToString:@"Middle Click"]) {
-                    type = 1;
+static void postMiddleButton(CGEventType type) {
+    CGFloat x, y;
+    getMousePosition(&x, &y);
+    CGEventRef event = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, y), kCGMouseButtonCenter);
+    if (!event) return;
+    CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, 2);
+    CGEventPost(kCGSessionEventTap, event);
+    CFRelease(event);
+}
+
+static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
+    static BOOL active;
+    static unsigned session, previousGeneration;
+    unsigned generation = mouseGeneration;
+    if (generation != previousGeneration) {
+        active = NO;
+        previousGeneration = generation;
+    }
+    int tb = 0;
+    for (int i = 1; i < nFingers; i++)
+        if (data[i].py < data[tb].py) tb = i;
+
+    if (nFingers > 0 && data[tb].py <= 0.6 && data[tb].px <= 0.15) {
+        if (!active) {
+            active = YES;
+            NSString *command = commandForGesture(@"Thumb", MAGICMOUSE);
+            if (generation != mouseGeneration || !enAll || !enMMAll) return 0;
+            if ([command isEqual:@"Quick Tab Switching"]) {
+                quickTabSwitching = ++session;
+                requestTabSelection();
+            } else if ([command isEqual:@"Middle Click"]) {
+                os_unfair_lock_lock(&thumbButtonLock);
+                if (generation == mouseGeneration) {
+                    thumbMiddleDown = YES;
                     simulating = MIDDLEBUTTONDOWN;
                     simulatingByDevice = MAGICMOUSE;
-
-                    CGEventRef ourEvent = CGEventCreate(NULL);
-                    CGPoint location = CGEventGetLocation(ourEvent);
-                    CFRelease(ourEvent);
-                    CGEventRef eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseDown, location, kCGMouseButtonCenter);
-                    CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 2);
-                    CGEventPost(kCGSessionEventTap, eventRef);
-                    CFRelease(eventRef);
-                } else {
-                    type = 1;
-                    dispatchCommand(@"Thumb", MAGICMOUSE);
+                    postMiddleButton(kCGEventOtherMouseDown);
                 }
-            }
-            ret = tb + 1;
-        } else if (type == 1) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [cursorWindow orderOut:nil]; });
-            type = 0;
-            quickTabSwitching = 0;
-
-            if ([commandForGesture(@"Thumb", MAGICMOUSE) isEqualToString:@"Middle Click"]) {
-                CGEventRef ourEvent = CGEventCreate(NULL);
-                CGPoint location = CGEventGetLocation(ourEvent);
-                CFRelease(ourEvent);
-                CGEventRef eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, location, kCGMouseButtonCenter);
-                CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 2);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-                simulating = 0;
+                os_unfair_lock_unlock(&thumbButtonLock);
+            } else {
+                dispatchCommand(@"Thumb", MAGICMOUSE);
             }
         }
-    } else if (type == 1) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [cursorWindow orderOut:nil]; });
-        type = 0;
-        quickTabSwitching = 0;
-
-        if ([commandForGesture(@"Thumb", MAGICMOUSE) isEqualToString:@"Middle Click"]) {
-            CGEventRef ourEvent = CGEventCreate(NULL);
-            CGPoint location = CGEventGetLocation(ourEvent);
-            CFRelease(ourEvent);
-            CGEventRef eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, location, kCGMouseButtonCenter);
-            CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 2);
-            CGEventPost(kCGSessionEventTap, eventRef);
-            CFRelease(eventRef);
-            simulating = 0;
-        }
+        return tb + 1;
     }
-    return ret;
+    if (active) {
+        active = NO;
+        quickTabSwitching = 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!quickTabSwitching) [cursorWindow orderOut:nil];
+        });
+        // Pair the release with the original press, even if the pointer
+        // has since crossed into an app with a different thumb mapping.
+        releaseThumbButton();
+    }
+    return 0;
 }
 
 static void gestureMagicMouseMiddleClick(const Finger *data, int nFingers) {
@@ -2945,72 +2985,86 @@ static CFMutableArrayRef createDeviceList(void) {
     return devices ?: CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 }
 
-- (void)addMultitouchDevice:(NSTimer*)theTimer {
-    BOOL found = NO;
-    NSMutableDictionary* dict = [theTimer userInfo];
-    int attemptMT = [dict[@"Attempt"] intValue];
-    uint64_t newDeviceMultitouchID = [dict[@"Multitouch ID"] unsignedIntegerValue];
-    if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Adding device: %"PRIu64", try %d", newDeviceMultitouchID, attemptMT);
+// Owned exclusively by the main run loop. NULL during the wake-up delay.
+static CFMutableArrayRef deviceList;
+static unsigned reloadGeneration;
 
-    CFMutableArrayRef tempDeviceList = createDeviceList();
+static MTContactCallbackFunction callbackForFamily(int family) {
+    if (familyIsMagicMouse(family)) return magicMouseCallback;
+    if (familyIsBuiltinTrackpad(family) || familyIsMagicTrackpad(family)) return trackpadCallback;
+    // Keep supporting new trackpad families before their IDs are catalogued.
+    return family >= MINFAMILYID ? trackpadCallback : NULL;
+}
 
-    for (CFIndex i = 0; i < CFArrayGetCount(tempDeviceList); i++) {
-        MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(tempDeviceList, i);
-        int familyID;
-        MTDeviceGetFamilyID(device, &familyID);
-        uint64_t deviceID = 0;
-        MTDeviceGetDeviceID(device, &deviceID);
+static MTContactCallbackFunction callbackForDevice(MTDeviceRef device) {
+    int family = -1;
+    MTDeviceGetFamilyID(device, &family);
+    return callbackForFamily(family);
+}
 
-        if (deviceID != newDeviceMultitouchID) {
-            continue;
-        }
+static BOOL startDevice(MTDeviceRef device) {
+    MTContactCallbackFunction callback = callbackForDevice(device);
+    if (!callback) return NO;
+    MTRegisterContactFrameCallback(device, callback);
+    MTDeviceStart(device, 0);
+    return YES;
+}
 
-        CFIndex oldIndex = -1;
-        for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
-            MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
-            uint64_t deviceID = 0;
-            MTDeviceGetDeviceID(device, &deviceID);
-            if (deviceID == newDeviceMultitouchID) {
-                if (MTDeviceIsRunning(device)) {
-                    if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Stop device %li %"PRIu64" family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-                    if (familyID >= MINFAMILYID) {
-                        MTUnregisterContactFrameCallback(device, trackpadCallback);
-                        MTUnregisterContactFrameCallback(device, magicMouseCallback);
-                        MTDeviceStop(device);
-                    }
-                    if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Device %li %"PRIu64" family %d is %s", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-                }
-                oldIndex = i;
-                break;
-            }
-        }
-        if (oldIndex >= 0) {
-            CFArrayRemoveValueAtIndex(deviceList, oldIndex);
-        }
+static void stopDevice(MTDeviceRef device) {
+    MTContactCallbackFunction callback = callbackForDevice(device);
+    if (!callback) return;
+    MTUnregisterContactFrameCallback(device, callback);
+    MTDeviceStop(device);
+}
 
-        if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Start device %li %"PRIu64", family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-        if (familyIsBuiltinTrackpad(familyID)) {
-            MTRegisterContactFrameCallback(device, trackpadCallback);
-            MTDeviceStart(device, 0);
-        } else if (familyIsMagicMouse(familyID)) {
-            MTRegisterContactFrameCallback(device, magicMouseCallback);
-            MTDeviceStart(device, 0);
-        } else if (familyIsMagicTrackpad(familyID)) {
-            MTRegisterContactFrameCallback(device, trackpadCallback);
-            MTDeviceStart(device, 0);
-        } else if (familyID >= MINFAMILYID) { // Unknown ID. Assume it's a trackpad.
-            MTRegisterContactFrameCallback(device, trackpadCallback);
-            MTDeviceStart(device, 0);
-        }
-        if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Device %li %"PRIu64" family %d is %s", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
+static void startDevices(void) {
+    deviceList = createDeviceList();
+    for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++)
+        startDevice((MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i));
+}
 
-        if (familyID >= MINFAMILYID) {
-            found = YES;
-            CFArrayAppendValue(deviceList, device);
-        }
+static void reloadDevices(void (^restart)(void)) {
+    NSCAssert(NSThread.isMainThread, @"Device changes must run on the main thread");
+    unsigned generation = ++reloadGeneration;
+    if (deviceList) {
+        for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++)
+            stopDevice((MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i));
+        CFRelease(deviceList);
+        deviceList = NULL;
     }
+    turnOffGestures();
+    // Give the driver time to settle without sleeping in the event tap's run loop.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (generation == reloadGeneration) restart();
+    });
+}
 
-    CFRelease(tempDeviceList);
+- (void)addMultitouchDevice:(NSTimer*)theTimer {
+    if (!MTDeviceGetDeviceID) return;
+    NSMutableDictionary *dict = theTimer.userInfo;
+    int attemptMT = [dict[@"Attempt"] intValue];
+    uint64_t wanted = [dict[@"Multitouch ID"] unsignedLongLongValue];
+    // The full scan includes devices connected while a reload was pending.
+    if (!deviceList || [dict[@"Generation"] unsignedIntValue] != reloadGeneration) return;
+    BOOL found = NO;
+    CFMutableArrayRef candidates = createDeviceList();
+    for (CFIndex i = 0; i < CFArrayGetCount(candidates); i++) {
+        MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(candidates, i);
+        uint64_t deviceID = 0;
+        if (MTDeviceGetDeviceID(device, &deviceID) != noErr || deviceID != wanted) continue;
+
+        for (CFIndex j = 0; j < CFArrayGetCount(deviceList); j++) {
+            MTDeviceRef previous = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, j);
+            if (MTDeviceGetDeviceID(previous, &deviceID) != noErr || deviceID != wanted) continue;
+            stopDevice(previous);
+            CFArrayRemoveValueAtIndex(deviceList, j);
+            break;
+        }
+        found = startDevice(device);
+        if (found) CFArrayAppendValue(deviceList, device);
+        break;
+    }
+    CFRelease(candidates);
 
     if (!found && attemptMT < 3) {
         attemptMT++;
@@ -3037,7 +3091,7 @@ static void multitouchDeviceAdded(void* refCon, io_iterator_t iterator) {
 
         NSMutableDictionary* dict = [NSMutableDictionary dictionaryWithDictionary:@{
             @"Multitouch ID": [NSNumber numberWithInteger:deviceID],
-            @"Attempt": @0,
+            @"Attempt": @0, @"Generation": @(reloadGeneration),
         }];
         [NSTimer scheduledTimerWithTimeInterval:0.0 target:me selector:@selector(addMultitouchDevice:) userInfo:dict repeats:NO];
     }
@@ -3203,7 +3257,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             return NULL;
     } else if (type == kCGEventMouseMoved) {
         if (quickTabSwitching) {
-            selectSafariTab();
+            requestTabSelection();
         } else if (simulating == MIDDLEBUTTONDOWN) {
             CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, 2);
             CGEventSetType(event, kCGEventOtherMouseDragged);
@@ -3214,11 +3268,11 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             CGEventSetType(event, kCGEventOtherMouseDragged);
         }
     } else if (type == kCGEventTapDisabledByUserInput) {
-        CGEventTapEnable(eventTap, true);
+        if (eventTap) CGEventTapEnable(eventTap, true);
         return NULL;
     } else if (type == kCGEventTapDisabledByTimeout) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (recreatingEventTap) return;
+            if (recreatingEventTap || !eventTap) return;
             recreatingEventTap = TRUE;
             NSLog(@"Received kCGEventTapDisabledByTimeout; attempting to recreate CGEventTap. In Jitouch preferences, choose General → Open Settings… and allow Jitouch to control your Mac.");
             CFMachPortInvalidate(eventTap);
@@ -3238,7 +3292,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
 
 
     const int button = charRegMouseButton;
-    if (enCharRegMM && (button == 0 || button == 1)) {
+    if (enCharRegMM && !isTrackpadRecognizing && (button == 0 || button == 1)) {
         CGEventType nType = CGEventGetType(event);
 
         CGEventType mouseDown, mouseUp, mouseDrag;
@@ -3273,6 +3327,8 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
                     mouseRecognizer((float)tmp.x, -(float)tmp.y, 2);
                 } else {
                     stopMouseHint();
+                    mouseStroke++;
+                    [gestureWindow clear];
                     freePass = 1;
                     CGEventRef eventRef;
 
@@ -3343,7 +3399,14 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     return eventTap;
 }
 
-int eventTapTries = 0;
+static int eventTapTries = 0;
+
+- (void)retryEventTapIfNeeded {
+    if (eventTap || recreatingEventTap) return;
+    recreatingEventTap = TRUE;
+    eventTapTries = 0;
+    [self createEventTapTimer:nil];
+}
 
 - (void)createEventTapTimer:(NSTimer *)timer {
     CFMachPortRef newEventTap = nil;
@@ -3351,10 +3414,11 @@ int eventTapTries = 0;
     if (newEventTap == nil) {
         if (logLevel >= LOG_LEVEL_DEBUG) NSLog(@"Could not create CGEventTap (try %d)", eventTapTries);
         eventTapTries++;
-        if (eventTapTries < 360) {
+        if (eventTapTries < 300) {
             [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
         } else {
-            NSLog(@"Could not create CGEventTap after 5 minutes. Check the Mac control permission in Jitouch preferences and relaunch Jitouch.");
+            recreatingEventTap = FALSE;
+            NSLog(@"Could not create CGEventTap after 5 minutes. Check the Mac control permission in Jitouch preferences.");
         }
     } else {
         NSLog(@"CGEventTap created");
@@ -3364,7 +3428,6 @@ int eventTapTries = 0;
 }
 
 #pragma mark - Init
-CFMutableArrayRef deviceList;
 
 - (id)init {
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Initializing.");
@@ -3383,39 +3446,7 @@ CFMutableArrayRef deviceList;
         initChars();
         memcpy(mouseChars, chars, sizeof(chars));
 
-        {
-            deviceList = createDeviceList();
-            for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
-                MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
-                int familyID;
-                MTDeviceGetFamilyID(device, &familyID);
-                uint64_t deviceID = 0;
-                MTDeviceGetDeviceID(device, &deviceID);
-                if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Start device %li %"PRIu64" family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-                if (familyIsBuiltinTrackpad(familyID)) {
-                    MTRegisterContactFrameCallback(device, trackpadCallback);
-                    MTDeviceStart(device, 0);
-                } else if (familyIsMagicMouse(familyID)) {
-                    MTRegisterContactFrameCallback(device, magicMouseCallback);
-                    MTDeviceStart(device, 0);
-                } else if (familyIsMagicTrackpad(familyID)) {
-                    MTRegisterContactFrameCallback(device, trackpadCallback);
-                    MTDeviceStart(device, 0);
-                } else if (familyID >= MINFAMILYID) { // Unknown ID. Assume it's a trackpad.
-                    MTRegisterContactFrameCallback(device, trackpadCallback);
-                    MTDeviceStart(device, 0);
-                }
-                if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Device %li %"PRIu64" family %d is %s", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-            }
-            //CFRelease((CFMutableArrayRef)deviceList); // DO NOT release. It'll crash.
-        }
-
-        /*
-        io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, matchingDict);
-        if (service) {
-            hasMagicMouse = YES;
-        }
-        */
+        startDevices();
 
         IONotificationPortRef notificationObject = IONotificationPortCreate(kIOMainPortDefault);
         CFRunLoopSourceRef notificationRunLoopSource = IONotificationPortGetRunLoopSource(notificationObject);
@@ -3455,51 +3486,17 @@ CFMutableArrayRef deviceList;
 }
 
 - (void)reload {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self reload]; });
+        return;
+    }
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Reloading gestures.");
-    for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
-        MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
-        int familyID;
-        MTDeviceGetFamilyID(device, &familyID);
-        uint64_t deviceID = 0;
-        MTDeviceGetDeviceID(device, &deviceID);
-        if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Stop device %li %"PRIu64" family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-        if (familyID >= MINFAMILYID) {
-            MTUnregisterContactFrameCallback(device, trackpadCallback);
-            MTUnregisterContactFrameCallback(device, magicMouseCallback);
-            MTDeviceStop(device);
-        }
-        if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Device %li %"PRIu64" family %d is %s", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-    }
-    CFRelease(deviceList);
-    sleep(1);
-    deviceList = createDeviceList();
-    for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
-        MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
-        int familyID;
-        MTDeviceGetFamilyID(device, &familyID);
-        uint64_t deviceID = 0;
-        MTDeviceGetDeviceID(device, &deviceID);
-        if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Start device %li %"PRIu64", family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-        if (familyIsBuiltinTrackpad(familyID)) {
-            MTRegisterContactFrameCallback(device, trackpadCallback);
-            MTDeviceStart(device, 0);
-        } else if (familyIsMagicMouse(familyID)) {
-            MTRegisterContactFrameCallback(device, magicMouseCallback);
-            MTDeviceStart(device, 0);
-        } else if (familyIsMagicTrackpad(familyID)) {
-            MTRegisterContactFrameCallback(device, trackpadCallback);
-            MTDeviceStart(device, 0);
-        } else if (familyID >= MINFAMILYID) { // Unknown ID. Assume it's a trackpad.
-            MTRegisterContactFrameCallback(device, trackpadCallback);
-            MTDeviceStart(device, 0);
-        }
-        if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Device %li %"PRIu64" family %d is %s", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-    }
+    reloadDevices(^{ startDevices(); [self retryEventTapIfNeeded]; });
 }
 
 #pragma mark - Character Recognizer
 
-static void initNormPdf() {
+static void initNormPdf(void) {
     float mn = 10, mx = -1;
     float lo = 0.5, hi = 1;
     for (int i = -100; i <= 100; i++) {
@@ -3540,7 +3537,7 @@ static void setDegreeSpan(DegreeSpan *ds, float deg, float span) {
     ds->span = span * PI / 180.0f;
 }
 
-static void initChars() {
+static void initChars(void) {
     int c2 = 0;
     nChars = 0;
 
@@ -4066,6 +4063,15 @@ static const char *emptyString = "";
     [gestureWindow setHintText: finalizeStep(mouseChars, hint_firstPos[0], hint_firstPos[1], hint_x, hint_y, hint_top, hint_bottom, hint_left, hint_right)];
 }
 
+// AppKit window layout must not delay the event tap. Discard pending
+// updates when the stroke ends, even if a new one has already started.
+static void updateMouseDrawing(dispatch_block_t update) {
+    unsigned stroke = mouseStroke;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (stroke == mouseStroke && !mouseDrawingCancelled && enAll && enCharRegMM) update();
+    });
+}
+
 static int mouseRecognizer(float x, float y, int step) {
     static float lpos[2];
     static const float dst = 5;
@@ -4078,6 +4084,7 @@ static int mouseRecognizer(float x, float y, int step) {
     if (step == 0) {
         stopMouseHint();
         mouseDrawingCancelled = NO;
+        mouseStroke++;
         @autoreleasepool {
             lpos[0] = x;
             lpos[1] = y;
@@ -4090,9 +4097,11 @@ static int mouseRecognizer(float x, float y, int step) {
             right = -10000;
             distCounter = 0;
 
-            [gestureWindow setHintText:emptyString];
-            [gestureWindow setUpWindowForMagicMouse];
-            [gestureWindow addRelativePointX:0 Y:0];
+            updateMouseDrawing(^{
+                [gestureWindow setHintText:emptyString];
+                [gestureWindow setUpWindowForMagicMouse];
+                [gestureWindow addRelativePointX:0 Y:0];
+            });
         };
 
     } else if (step == 1) {
@@ -4118,13 +4127,16 @@ static int mouseRecognizer(float x, float y, int step) {
                 lpos[0] = x;
                 lpos[1] = y;
 
-                [gestureWindow addRelativePointX:x-firstPos[0] Y:y-firstPos[1]];
+                float dx = x - firstPos[0], dy = y - firstPos[1];
+                updateMouseDrawing(^{
+                    [gestureWindow addRelativePointX:dx Y:dy];
+                    [gestureWindow setHintText:emptyString];
+                });
 
                 if (distCounter >= 0) {
                     distCounter++;
                     if (distCounter >= 3) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (!enAll || !enCharRegMM || mouseDrawingCancelled || isMouseRecognizing != 2) return;
+                        updateMouseDrawing(^{
                             [gestureWindow display];
                             [gestureWindow setLevel:NSScreenSaverWindowLevel];
                             [gestureWindow makeKeyAndOrderFront:nil];
@@ -4147,10 +4159,10 @@ static int mouseRecognizer(float x, float y, int step) {
                 hint_bottom = bottom;
                 hint_left = left;
                 hint_right = right;
-                [gestureWindow setHintText:emptyString];
             }
         }
     } else if (step == 2) {
+        mouseStroke++;
         stopMouseHint();
         [gestureWindow clear];
         [gestureWindow orderOut:nil];
@@ -4163,9 +4175,22 @@ static int mouseRecognizer(float x, float y, int step) {
     return returnValue;
 }
 
+static void updateTrackpadDrawing(unsigned generation, dispatch_block_t update) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation == gestureGeneration && enAll && enTPAll && enCharRegTP && !isMouseRecognizing)
+            update();
+    });
+}
+
 static void trackpadRecognizerOne(const Finger *data, int nFingers, double timestamp) {
     static float lpos[2];
     static int step = 0;
+    static unsigned previousGeneration;
+    unsigned generation = gestureGeneration;
+    if (generation != previousGeneration) {
+        step = 0;
+        previousGeneration = generation;
+    }
     static const float dst = 0.0002;
 
     static float firstPos[2];
@@ -4226,8 +4251,7 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                     right = 0;
 
                     float drawX = data[0].px, drawY = data[0].py;
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (!enAll || !enCharRegTP) return;
+                    updateTrackpadDrawing(generation, ^{
                         [gestureWindow setHintText: emptyString];
                         [gestureWindow setUpWindowForTrackpad];
                         [gestureWindow addPointX:drawX Y:drawY];
@@ -4253,11 +4277,11 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                 mouseClick(8, mx, my);
                 if (!cancelTrackpadRecognition && nFingers == 0) {
                     NSString *commandString = [[NSString alloc] initWithUTF8String:finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
-                    dispatchCommand(commandString, CHARRECOGNITION);
+                    dispatchCommandForGeneration(commandString, CHARRECOGNITION, generation);
                     [commandString release];
                 }
                 cancelTrackpadRecognition = 0;
-                dispatch_async(dispatch_get_main_queue(), ^{
+                updateTrackpadDrawing(generation, ^{
                     [gestureWindow clear];
                     [gestureWindow orderOut:nil];
                 });
@@ -4266,7 +4290,7 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
                 const char *hint = finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right);
-                dispatch_async(dispatch_get_main_queue(), ^{ [gestureWindow setHintText:hint]; });
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });
                 hintTime = -1;
             }
 
@@ -4285,13 +4309,12 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                     lpos[0] = data[0].px;
                     lpos[1] = data[0].py;
                     float drawX = data[0].px, drawY = data[0].py;
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (!enAll || !enCharRegTP) return;
+                    updateTrackpadDrawing(generation, ^{
                         [gestureWindow addPointX:drawX Y:drawY];
                     });
                 }
                 hintTime = timestamp;
-                dispatch_async(dispatch_get_main_queue(), ^{ [gestureWindow setHintText:emptyString]; });
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:emptyString]; });
             }
 
             mouseClick(8, 10000, 10000);
@@ -4302,6 +4325,12 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
 static void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp) {
     static float lpos[2];
     static int step = 0;
+    static unsigned previousGeneration;
+    unsigned generation = gestureGeneration;
+    if (generation != previousGeneration) {
+        step = 0;
+        previousGeneration = generation;
+    }
     static const float dst = 0.0002;
 
     static float firstPos[2];
@@ -4346,8 +4375,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 right = 0;
 
                 distCounter = 0;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!enAll || !enCharRegTP) return;
+                updateTrackpadDrawing(generation, ^{
                     [gestureWindow setHintText:emptyString];
                     [gestureWindow setUpWindowForTrackpad];
                     [gestureWindow addPointX:x Y:y];
@@ -4365,11 +4393,11 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 if (!cancelTrackpadRecognition && distCounter == -1) {
                     if (nFingers != 3) {
                         NSString *command = [NSString stringWithUTF8String:finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
-                        dispatchCommand(command, CHARRECOGNITION);
+                        dispatchCommandForGeneration(command, CHARRECOGNITION, generation);
                     }
                 }
                 cancelTrackpadRecognition = 0;
-                dispatch_async(dispatch_get_main_queue(), ^{
+                updateTrackpadDrawing(generation, ^{
                     [gestureWindow clear];
                     [gestureWindow orderOut:nil];
                 });
@@ -4379,7 +4407,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
                 const char *hint = finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right);
-                dispatch_async(dispatch_get_main_queue(), ^{ [gestureWindow setHintText:hint]; });
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });
                 hintTime = -1;
             }
 
@@ -4403,8 +4431,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                         if (distCounter >= 5) {
                             if (lenSqr(fing[0][0], fing[0][1], data[0].px, data[0].py) > 0.003 && lenSqr(fing[1][0], fing[1][1], data[1].px, data[1].py) > 0.003
                                && fabs(lenSqr(fing[0][0], fing[0][1], fing[1][0], fing[1][1])-lenSqr(data[0].px, data[0].py, data[1].px, data[1].py)) < 0.13) {
-                                dispatch_async(dispatch_get_main_queue(), ^{
-                                    if (!enAll || !enCharRegTP) return;
+                                updateTrackpadDrawing(generation, ^{
                                     [gestureWindow display];
                                     [gestureWindow setLevel:NSScreenSaverWindowLevel];
                                     [gestureWindow makeKeyAndOrderFront:nil];
@@ -4418,12 +4445,12 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
                     lpos[0] = x;
                     lpos[1] = y;
-                    dispatch_async(dispatch_get_main_queue(), ^{
+                    updateTrackpadDrawing(generation, ^{
                         [gestureWindow addPointX:x Y:y];
                     });
 
                     hintTime = timestamp;
-                    dispatch_async(dispatch_get_main_queue(), ^{
+                    updateTrackpadDrawing(generation, ^{
                         [gestureWindow setHintText: emptyString];
                     });
                 };

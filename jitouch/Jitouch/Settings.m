@@ -237,6 +237,7 @@ NSMutableArray *recognitionCommands;
 
 + (NSDictionary *)commandMap:(NSArray *)commands {
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSMutableSet *overrides = [NSMutableSet set];
     for (NSDictionary *app in commands) {
         NSString *name = app[@"Application"];
         if ([name isEqualToString:@"Chrome"]) name = @"Google Chrome";
@@ -245,15 +246,31 @@ NSMutableArray *recognitionCommands;
         for (NSDictionary *entry in app[@"Gestures"])
             gestures[entry[@"Gesture"]] = [[entry copy] autorelease];
         map[name] = gestures;
+        // A disabled per-app mapping also overrides the global click filter.
+        if (![name isEqual:@"All Applications"]) [overrides addObjectsFromArray:gestures.allKeys];
     }
-    return map;
+    return @{@"applications":map, @"overrides":overrides};
+}
+
++ (NSString *)globalCommandForGesture:(NSString *)gesture device:(int)device
+                     needsApplication:(BOOL *)needsApplication {
+    *needsApplication = NO;
+    if (!gesture || device < TRACKPAD || device > CHARRECOGNITION) return nil;
+    @synchronized ([Settings class]) {
+        NSDictionary *snapshot = commandMaps[device];
+        *needsApplication = [snapshot[@"overrides"] containsObject:gesture];
+        if (*needsApplication) return nil;
+        NSDictionary *entry = snapshot[@"applications"][@"All Applications"][gesture];
+        if (![entry[@"Enable"] boolValue]) return nil;
+        return [[entry[@"Command"] retain] autorelease];
+    }
 }
 
 + (NSDictionary *)mappingForDevice:(int)device application:(NSString *)app
                           gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned {
     if (!gesture || device < TRACKPAD || device > CHARRECOGNITION) return nil;
     @synchronized ([Settings class]) {
-        NSDictionary *map = commandMaps[device];
+        NSDictionary *map = commandMaps[device][@"applications"];
         NSDictionary *specific = app ? map[app] : nil;
         NSDictionary *entry = specific[gesture];
         // Preserve the click filter's explicit disabled override. Dispatched

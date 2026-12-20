@@ -55,6 +55,9 @@ extern NSString * const JTSettingsSaveFailed;
 // Callback threads may keep the returned mapping for their autorelease pool.
 + (NSDictionary *)mappingForDevice:(int)device application:(NSString *)app
                           gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned;
+// Exact click filters can skip application discovery unless there is an override.
++ (NSString *)globalCommandForGesture:(NSString *)gesture device:(int)device
+                     needsApplication:(BOOL *)needsApplication;
 + (void)loadSettings;
 + (void)applyScalarSettings;
 + (BOOL)setValues:(NSDictionary *)values;

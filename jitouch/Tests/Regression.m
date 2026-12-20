@@ -457,6 +457,12 @@ static void testCalibration(void) {
 }
 
 static void testOpenTargets(void) {
+    [NSRunLoop.mainRunLoop performInModes:@[NSModalPanelRunLoopMode] block:^{
+        assert(NSApp.modalWindow);
+        assert(!confirmAppleScript(@"/tmp/Nested.scpt"));
+        [NSApp stopModalWithCode:NSAlertFirstButtonReturn];
+    }];
+    assert(!confirmAppleScript(@"/tmp/Cancelled.scpt"));
     TestFilePreferences *controller = [[[TestFilePreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
     assert(![controller websiteAddress:@" "]);
@@ -526,9 +532,49 @@ static NSArray *mappingTree(NSString *action) {
     ];
 }
 
+static void testEventScheduling(void) {
+    assert(callbackForFamily(112) == magicMouseCallback);
+    assert(callbackForFamily(98) == trackpadCallback && callbackForFamily(129) == trackpadCallback);
+    assert(callbackForFamily(150) == trackpadCallback && !callbackForFamily(1));
+    enAll = enTPAll = enMMAll = enCharRegTP = 1;
+    __block int restarts = 0;
+    __block BOOL staleDrawing = NO;
+    updateTrackpadDrawing(gestureGeneration, ^{ staleDrawing = YES; });
+    deviceList = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    reloadDevices(^{ restarts += 10; });
+    reloadDevices(^{ restarts++; });
+    assert(!deviceList && !restarts);
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.3]];
+    assert(restarts == 1 && !staleDrawing);
+
+    // Keep the worker suspended to reproduce a slow AX response without
+    // communicating with Safari or posting any real input.
+    dispatch_suspend(commandQueue());
+    quickTabSwitching = 1;
+    CGEventRef event = CGEventCreate(NULL);
+    for (int i = 0; i < 1000; i++)
+        assert(CGEventCallback(NULL, kCGEventMouseMoved, event, NULL) == event);
+    CFRelease(event);
+    assert(tabSelectionPending && tabSelectionActive(1));
+    turnOffGestures();
+    assert(!tabSelectionActive(1));
+    dispatch_resume(commandQueue());
+    dispatch_sync(commandQueue(), ^{});
+    assert(!tabSelectionPending);
+    [Settings applyScalarSettings];
+    puts("PASS wake coalescing, device families, stale drawing and deferred Safari moves");
+}
+
 static void testConcurrentMappings(void) {
+    BOOL needsApplication = YES;
+    settings[@"TrackpadCommands"] = @[mappingTree(@"Global").firstObject];
+    [Settings loadSettings2:settings];
+    assert([[Settings globalCommandForGesture:@"Tap" device:TRACKPAD needsApplication:&needsApplication] isEqual:@"Global"]);
+    assert(!needsApplication);
     settings[@"TrackpadCommands"] = mappingTree(@"First");
     [Settings loadSettings2:settings];
+    assert(![Settings globalCommandForGesture:@"Tap" device:TRACKPAD needsApplication:&needsApplication]);
+    assert(needsApplication);
     NSDictionary *old = [Settings mappingForDevice:TRACKPAD application:nil gesture:@"Tap" includeUnassigned:YES];
     assert(![Settings mappingForDevice:TRACKPAD application:@"Google Chrome" gesture:@"Tap" includeUnassigned:NO]);
     NSDictionary *fallback = [Settings mappingForDevice:TRACKPAD application:@"Google Chrome" gesture:@"Tap" includeUnassigned:YES];
@@ -646,6 +692,7 @@ int main(void) {
         testCalibration();
         testDeviceControls();
         testMappingEdits();
+        testEventScheduling();
         testConcurrentMappings();
         testWindows();
         testFrames();

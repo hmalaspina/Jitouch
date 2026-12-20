@@ -139,6 +139,11 @@ CursorWindow *cursorWindow;
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(wokeUp:) name:NSWorkspaceDidWakeNotification object: NULL];
 }
 
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    // The user may have granted access after the startup retries ended.
+    [gesture retryEventTapIfNeeded];
+}
+
 - (void)wokeUp:(NSNotification *)aNotification {
     NSLog(@"Woke up.");
     [self reload];
