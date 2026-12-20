@@ -82,6 +82,12 @@ CGKeyCode keyMap[128]; // for dvorak support
     [[PrefsWindowController sharedController] showWindow:sender];
 }
 
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    // The gesture overlays can be visible even when Settings is minimized.
+    [self preferences:sender];
+    return NO;
+}
+
 
 - (void)quit:(id)sender {
     [self unloadJitouchLaunchAgent];

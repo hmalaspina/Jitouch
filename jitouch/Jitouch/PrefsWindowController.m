@@ -473,6 +473,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
     window.releasedWhenClosed = NO;
+    window.delegate = self;
+    window.hidesOnDeactivate = NO;
     window.title = @"General";
     window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
     window.toolbar = [[[NSToolbar alloc] initWithIdentifier:@"JitouchSettings"] autorelease];
@@ -1999,15 +2001,39 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
 }
 
+- (void)windowWillClose:(NSNotification *)notification {
+    // The modal editors share this delegate. Only closing Settings ends
+    // Jitouch's presence in the Dock and the application switcher.
+    if (notification.object == self.window)
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+}
+
 - (void)showWindow:(id)sender {
+    if (NSApp.modalWindow) {
+        [NSApp.modalWindow makeKeyAndOrderFront:sender];
+        return;
+    }
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular) {
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        // The Dock can reuse a stale tile when a menu-bar app becomes regular.
+        NSBundle *bundle = NSBundle.mainBundle;
+        NSString *file = [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"];
+        NSURL *url = file.length ? [bundle URLForResource:file withExtension:nil] : nil;
+        NSImage *icon = url ? [[[NSImage alloc] initWithContentsOfURL:url] autorelease] : nil;
+        if (icon)
+            NSApp.applicationIconImage = icon;
+    }
     if ([self window] == nil) { [self loadWindow]; } // initWithWindow:nil ne déclenche PAS loadWindow automatiquement → on force la création
     NSWindow *window = [self window];
-    [self syncUIFromSettings];        // pick up changes possibly made via the prefpane
-    [self reloadDeviceOutlines];      // refresh the read-only config trees (C2)
+    if (window.miniaturized)
+        [window deminiaturize:sender];
+    if (!window.visible) {
+        [self syncUIFromSettings];
+        [self reloadDeviceOutlines];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self expandDeviceOutlines]; });
+    }
     [window makeKeyAndOrderFront:sender];
     [NSApp activateIgnoringOtherApps:YES];
-    // Expand after the window is visible & laid out (async pour fiabiliser le rendu).
-    dispatch_async(dispatch_get_main_queue(), ^{ [self expandDeviceOutlines]; });
 }
 
 @end
