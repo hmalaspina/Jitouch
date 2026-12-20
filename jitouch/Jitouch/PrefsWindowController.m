@@ -321,10 +321,7 @@ static NSString *PrefsFileTitle(NSString *path) {
 
 // Apply Jitouch preferences to the shared preview without linking the old settings model.
 @interface PrefsGesturePreview : GesturePreviewView
-@property (nonatomic, assign) NSTextField *hintLabel;
-@property (nonatomic, assign) NSTextField *fallbackLabel; // owned by the Add Mapping panel
 - (void)showGesture:(NSString *)name device:(int)device;
-- (void)selectionChanged:(NSPopUpButton *)popup;
 @end
 
 @implementation PrefsGesturePreview
@@ -339,22 +336,12 @@ static NSString *PrefsFileTitle(NSString *path) {
         name = nil;
     [self create:name forDevice:deviceID];
     self.hidden = !self.hasAnimation;
-    self.fallbackLabel.hidden = self.hasAnimation;
     if (self.hasAnimation)
         [self startTimer];
     else
         [self stopTimer];
 }
 
-- (void)selectionChanged:(NSPopUpButton *)popup {
-    NSString *name = popup.titleOfSelectedItem;
-    [self showGesture:name device:(int)popup.tag];
-    NSString *fixed = [GestureCatalog fixedCommandForGesture:name device:(int)popup.tag];
-    if ([name isEqual:@"Four-Swipe-Left"] || [name isEqual:@"Four-Swipe-Right"])
-        self.hintLabel.stringValue = @"If macOS intercepts this swipe, change “Swipe between full-screen apps” in Trackpad → More Gestures.";
-    else
-        self.hintLabel.stringValue = fixed ? [NSString stringWithFormat:@"This gesture sets the command to “%@”.", fixed] : @"";
-}
 @end
 
 @interface GestureNameCell : NSTableCellView {
@@ -438,17 +425,6 @@ static NSString *PrefsFileTitle(NSString *path) {
 }
 
 #pragma mark - Control factories (autoreleased; retained by the view hierarchy)
-
-static NSTextField *PrefsLabel(NSString *title, NSRect frame) {
-    NSTextField *label = [[[NSTextField alloc] initWithFrame:frame] autorelease];
-    [label setStringValue:title];
-    [label setBezeled:NO];
-    [label setDrawsBackground:NO];
-    [label setEditable:NO];
-    [label setSelectable:NO];
-    [label setAlignment:NSTextAlignmentRight];
-    return label;
-}
 
 static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL action) {
     NSSwitch *sw = [[[NSSwitch alloc] initWithFrame:NSZeroRect] autorelease];
@@ -592,21 +568,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Finger spacing calibration
 
 - (void)calibrateSpacing:(id)sender {
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-    alert.messageText = @"Calibrate finger spacing";
-    alert.informativeText = @"Tap the trackpad with both fingers together, lifting them between taps. Keep using the same trackpad.";
-    NSButton *apply = [alert addButtonWithTitle:@"Apply"];
-    [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
-    [alert addButtonWithTitle:@"Start Over"];
-    [alert addButtonWithTitle:@"Use Default"];
-    NSTextField *guide = [NSTextField wrappingLabelWithString:@""];
-    guide.frame = NSMakeRect(0, 0, 320, 52);
-    guide.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    alert.accessoryView = guide;
-
+    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
     NSModalResponse response;
     do {
-        apply.enabled = NO;
         __block float threshold = 0;
         __block int previousCount = -1;
         JTBeginFingerSpacingCalibration();
@@ -616,23 +580,22 @@ static NSString *PrefsAppDisplayName(NSString *path) {
             previousCount = sample.count;
             if (sample.count < 2 * JTFingerSpacingTaps) {
                 BOOL first = sample.count < JTFingerSpacingTaps;
-                guide.stringValue = [NSString stringWithFormat:@"Step %d of 2 — Index and %@ fingers\n%d of %d taps",
-                    first ? 1 : 2, first ? @"middle" : @"ring", sample.count % JTFingerSpacingTaps, JTFingerSpacingTaps];
+                [dialog updateGuide:[NSString stringWithFormat:@"Step %d of 2 — Index and %@ fingers\n%d of %d taps",
+                    first ? 1 : 2, first ? @"middle" : @"ring", sample.count % JTFingerSpacingTaps, JTFingerSpacingTaps] ready:NO];
             } else {
                 float value = (sample.widestMiddle + sample.narrowestRing) / 2;
                 if (sample.widestMiddle >= sample.narrowestRing ||
                     value < kFingerSpacingSliderMin || value > kFingerSpacingSliderMax) {
-                    guide.stringValue = @"The two finger spacings were too similar or out of range. Start over and spread your index and ring fingers farther apart.";
+                    [dialog updateGuide:@"The two finger spacings were too similar or out of range. Start over and spread your index and ring fingers farther apart." ready:NO];
                     return;
                 }
                 threshold = value;
-                guide.stringValue = [NSString stringWithFormat:@"Calibration complete.\nRecommended spacing: %.1f%% of trackpad width.", value * 100];
-                apply.enabled = YES;
+                [dialog updateGuide:[NSString stringWithFormat:@"Calibration complete.\nRecommended spacing: %.1f%% of trackpad width.", value * 100] ready:YES];
             }
         }];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
         [timer fire];
-        response = [alert runModal];
+        response = [dialog calibrate:self.window];
         [timer invalidate];
         JTEndFingerSpacingCalibration();
         if (response == NSAlertThirdButtonReturn + 1) {
@@ -1267,115 +1230,20 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
 }
 
-// Runs the modal "Add Mapping" panel (a single NSPanel, no nested sheet): one
-// popup listing the unmapped gestures in allGestures order, plus Cancel/Add
-// buttons, centered on the preferences window. Returns the chosen gesture
-// name (autoreleased), or nil when the user cancels.
 - (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)unmapped appName:(NSString *)appName editing:(BOOL)editing {
     PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
-    CGFloat previewHeight = NSHeight(preview.frame) + 32;
-    addPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150 + previewHeight)
-                                          styleMask:NSWindowStyleMaskTitled
-                                            backing:NSBackingStoreBuffered
-                                              defer:NO];
-    [addPanel setTitle:[NSString stringWithFormat:@"%@ Mapping — %@", editing ? @"Edit" : @"Add", [self deviceNameForDevice:device]]];
-    [addPanel setReleasedWhenClosed:NO]; // released explicitly below
-    [addPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
-
-    NSView *content = [addPanel contentView];
-
-    NSTextField *appLabel = PrefsLabel([NSString stringWithFormat:@"Application: %@", appName], NSMakeRect(20, 114 + previewHeight, 340, 18));
-    [appLabel setAlignment:NSTextAlignmentLeft];
-    [appLabel setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
-    [content addSubview:appLabel];
-
-    [content addSubview:PrefsLabel(@"Gesture:", NSMakeRect(20, 82 + previewHeight, 70, 22))];
-
-    addGesturePopup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 80 + previewHeight, 262, 26) pullsDown:NO] autorelease];
-    [addGesturePopup addItemsWithTitles:unmapped]; // first item selected by default
-    [content addSubview:addGesturePopup];
-
-    [preview setFrameOrigin:NSMakePoint((NSWidth(content.bounds) - NSWidth(preview.frame)) / 2, 92)];
-    NSTextField *hint = [NSTextField wrappingLabelWithString:@""];
-    hint.frame = NSMakeRect(16, 54, 348, 36);
-    hint.alignment = NSTextAlignmentCenter;
-    hint.font = [NSFont systemFontOfSize:12];
-    hint.textColor = NSColor.secondaryLabelColor;
-    [content addSubview:hint];
-    preview.hintLabel = hint;
-    [content addSubview:preview];
-    NSTextField *fallback = PrefsLabel(@"Applies to any gesture without a mapping.",
-                                       NSMakeRect(20, NSMidY(preview.frame) - 10, 340, 20));
-    fallback.alignment = NSTextAlignmentCenter;
-    fallback.textColor = NSColor.secondaryLabelColor;
-    [content addSubview:fallback];
-    preview.fallbackLabel = fallback;
-    addGesturePopup.tag = device;
-    addGesturePopup.target = preview;
-    addGesturePopup.action = @selector(selectionChanged:);
-    [preview selectionChanged:addGesturePopup];
-
-    NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
-    [cancelButton setTitle:@"Cancel"];
-    [cancelButton setTag:0];
-    [cancelButton setKeyEquivalent:@"\033"]; // Esc cancels
-    [cancelButton setTarget:self];
-    [cancelButton setAction:@selector(modalPanelButton:)];
-    [content addSubview:cancelButton];
-
-    NSButton *okButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
-    [okButton setTitle:editing ? @"Save" : @"Add"];
-    [okButton setKeyEquivalent:@"\r"]; // Return confirms (macOS default button)
-    [okButton setTag:1];
-    [okButton setTarget:self];
-    [okButton setAction:@selector(modalPanelButton:)];
-    [content addSubview:okButton];
-
-    // Center the panel on the preferences window.
-    NSWindow *prefsWindow = [self window];
-    if (prefsWindow != nil) {
-        NSRect prefsFrame = [prefsWindow frame];
-        NSRect panelFrame = [addPanel frame];
-        [addPanel setFrameOrigin:NSMakePoint(prefsFrame.origin.x + floor((prefsFrame.size.width - panelFrame.size.width) / 2.0),
-                                             prefsFrame.origin.y + floor((prefsFrame.size.height - panelFrame.size.height) / 2.0))];
-    } else {
-        [addPanel center];
-    }
-
-    [addPanel makeKeyAndOrderFront:nil];
-    NSInteger response = [NSApp runModalForWindow:addPanel];
+    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    NSString *title = [NSString stringWithFormat:@"%@ Mapping — %@", editing ? @"Edit" : @"Add", [self deviceNameForDevice:device]];
+    NSInteger index = [dialog choose:title parent:self.window choices:unmapped application:appName editing:editing
+                             preview:preview onSelection:^NSString *(NSString *name) {
+        [preview showGesture:name device:device];
+        if ([name isEqual:@"Four-Swipe-Left"] || [name isEqual:@"Four-Swipe-Right"])
+            return @"If macOS intercepts this swipe, change “Swipe between full-screen apps” in Trackpad → More Gestures.";
+        NSString *fixed = [GestureCatalog fixedCommandForGesture:name device:device];
+        return fixed ? [NSString stringWithFormat:@"This gesture sets the command to “%@”.", fixed] : @"";
+    }];
     [preview stopTimer];
-
-    // Copy the chosen title out: the popup dies with the panel below.
-    NSString *chosen = nil;
-    NSString *selectedTitle = [addGesturePopup titleOfSelectedItem];
-    if (response == NSModalResponseOK && selectedTitle != nil)
-        chosen = [NSString stringWithString:selectedTitle];
-
-    addGesturePopup = nil; // owned by the panel's view hierarchy
-    [addPanel orderOut:nil];
-    [addPanel setDelegate:nil]; // no delegate callbacks during teardown
-    [addPanel release]; // balanced alloc/release: temporary panel, not a singleton
-    addPanel = nil;
-    return chosen;
-}
-
-// Modal panel buttons, shared by the C4b add-mapping panel and the C5a
-// add-application panel (tag 1 = Add, 0 = Cancel): both end the modal loop,
-// the return code tells them apart.
-- (void)modalPanelButton:(id)sender {
-    [NSApp stopModalWithCode:([sender tag] == 1) ? NSModalResponseOK : NSModalResponseCancel];
-}
-
-// The modal panels (C4b add mapping, C5a add application, C6a shortcut
-// capture) can still be closed with Cmd-W: treat any close as Cancel so the
-// modal loop always terminates. Other windows keep the default behavior.
-- (BOOL)windowShouldClose:(NSWindow *)window {
-    if (window == addPanel || window == appPanel || window == shortcutPanel) {
-        [NSApp stopModalWithCode:NSModalResponseCancel];
-        return NO;
-    }
-    return YES;
+    return index == NSNotFound ? nil : unmapped[index];
 }
 
 // C5a "Other…" open panel filter (NSOpenSavePanelDelegate): enable .app
@@ -1435,17 +1303,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
 }
 
-// Runs the modal "Add Application" panel (same pattern as the C4b add-mapping
-// panel: single temporary NSPanel, runModalForWindow:, centered on the
-// preferences window, Cancel/Add buttons with tags). The popup lists the
-// candidate apps — "All Applications" first, then Finder, then every .app
-// bundle of /Applications sorted case-insensitively by display name,
-// excluding the names already
-// present in the device tree, and "Other…" last (representedObject = nil
-// marks it; each other item carries its path as representedObject). "Other…"
-// runs an open panel to pick a .app bundle. Returns the chosen app as an
-// {Application, Path} dict, or nil when the user cancels (or the chosen
-// bundle is unreadable).
 - (NSDictionary *)runAddApplicationPanelForDevice:(int)device {
     // Names already present in the device tree, excluded from the candidates
     // (a duplicate would overwrite the engine's map entry).
@@ -1490,78 +1347,14 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }];
     [candidates addObjectsFromArray:apps];
 
-    appPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 130)
-                                          styleMask:NSWindowStyleMaskTitled
-                                            backing:NSBackingStoreBuffered
-                                              defer:NO];
-    [appPanel setTitle:[NSString stringWithFormat:@"Add Application — %@", [self deviceNameForDevice:device]]];
-    [appPanel setReleasedWhenClosed:NO]; // released explicitly below
-    [appPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
-
-    NSView *content = [appPanel contentView];
-    [content addSubview:PrefsLabel(@"Application:", NSMakeRect(20, 74, 80, 22))];
-
-    appPopup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(108, 72, 252, 26) pullsDown:NO] autorelease];
-    for (NSDictionary *candidate in candidates) {
-        [appPopup addItemWithTitle:[candidate objectForKey:@"name"]];
-        [[appPopup lastItem] setRepresentedObject:[candidate objectForKey:@"path"]];
-    }
-    [appPopup addItemWithTitle:@"Other…"];
-    [[appPopup lastItem] setRepresentedObject:nil]; // marker: run an open panel
-    [content addSubview:appPopup];
-
-    NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
-    [cancelButton setTitle:@"Cancel"];
-    [cancelButton setTag:0];
-    [cancelButton setKeyEquivalent:@"\033"]; // Esc cancels
-    [cancelButton setTarget:self];
-    [cancelButton setAction:@selector(modalPanelButton:)];
-    [content addSubview:cancelButton];
-
-    NSButton *okButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
-    [okButton setTitle:@"Add"];
-    [okButton setKeyEquivalent:@"\r"]; // Return confirms (macOS default button)
-    [okButton setTag:1];
-    [okButton setTarget:self];
-    [okButton setAction:@selector(modalPanelButton:)];
-    [content addSubview:okButton];
-
-    // Center the panel on the preferences window.
-    NSWindow *prefsWindow = [self window];
-    if (prefsWindow != nil) {
-        NSRect prefsFrame = [prefsWindow frame];
-        NSRect panelFrame = [appPanel frame];
-        [appPanel setFrameOrigin:NSMakePoint(prefsFrame.origin.x + floor((prefsFrame.size.width - panelFrame.size.width) / 2.0),
-                                             prefsFrame.origin.y + floor((prefsFrame.size.height - panelFrame.size.height) / 2.0))];
-    } else {
-        [appPanel center];
-    }
-
-    [appPanel makeKeyAndOrderFront:nil];
-    NSInteger response = [NSApp runModalForWindow:appPanel];
-
-    // Copy the selection out before the teardown: the popup dies with the
-    // panel below.
-    NSString *name = nil;
-    NSString *path = nil;
-    if (response == NSModalResponseOK) {
-        NSString *selectedTitle = [appPopup titleOfSelectedItem];
-        NSString *selectedPath = [[appPopup selectedItem] representedObject];
-        if (selectedTitle != nil)
-            name = [NSString stringWithString:selectedTitle];
-        if (selectedPath != nil)
-            path = [NSString stringWithString:selectedPath];
-    }
-
-    appPopup = nil; // owned by the panel's view hierarchy
-    [appPanel orderOut:nil];
-    [appPanel setDelegate:nil]; // no delegate callbacks during teardown
-    [appPanel release]; // balanced alloc/release: temporary panel, not a singleton
-    appPanel = nil;
-
-    if (response != NSModalResponseOK || name == nil)
-        return nil; // cancelled
-
+    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    NSArray *choices = [[candidates valueForKey:@"name"] arrayByAddingObject:@"Other…"];
+    NSInteger index = [dialog choose:@"Add Application" parent:self.window choices:choices application:nil
+                             editing:NO preview:nil onSelection:nil];
+    if (index == NSNotFound) return nil;
+    NSDictionary *selected = index < (NSInteger)candidates.count ? candidates[index] : nil;
+    NSString *name = selected[@"name"];
+    NSString *path = selected[@"path"];
     if (path == nil) {
         // "Other…": pick a .app bundle with an open panel. It runs after the
         // panel's modal loop ended, so no nested modal session; cancelling
@@ -1630,98 +1423,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 #pragma mark - Keyboard shortcut capture (C6a)
 
-// Runs the modal keyboard-shortcut capture panel for a gesture row (C6a):
-// single temporary NSPanel (same pattern as the C4b/C5a panels — balanced
-// alloc/release, runModalForWindow:, centered on the preferences window,
-// setDelegate:self so windowShouldClose: maps Cmd-W to Cancel). The capture
-// field is first responder at open. The Cancel/Save buttons use the shared
-// modalPanelButton: action (tags 0/1) and deliberately have NO key
-// equivalents, so the field can capture return (↩, keyCode 36) and escape
-// (⎋, keyCode 53).
-//
-// While the field has focus it also consumes key equivalents
-// (performKeyEquivalent:), so Cmd-W / Cmd-Q are CAPTURED like any other combo
-// and never reach the menu: cancellation is then by clicking Cancel only.
-// If focus has left the field, Cmd-W still reaches the menu and
-// windowShouldClose: ends the modal loop cleanly (safety net).
-//
-// Returns an autoreleased {Command, ModifierFlags, KeyCode} dict (legacy
-// "shortcut" branch format), or nil when the user cancels or captured nothing.
-//
-// Known limitations — combos that CANNOT be captured because the OS handles
-// them before the app sees them: Cmd-Tab and Cmd-` (application switching),
-// Cmd-Space and Ctrl-Space (Spotlight / input sources), Ctrl-Arrow and
-// Ctrl-Number (Mission Control, spaces), Fn-combined and media keys, and
-// modifier-only presses. Cmd-Q only quits the app if focus has left the
-// field. Capture happens through the responder chain only (no event tap),
-// so it never interferes with the gesture engine's own taps.
 - (NSDictionary *)runShortcutCapturePanelForGestureName:(NSString *)gestureName {
-    shortcutPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150)
-                                               styleMask:NSWindowStyleMaskTitled
-                                                 backing:NSBackingStoreBuffered
-                                                   defer:NO];
-    [shortcutPanel setTitle:[NSString stringWithFormat:@"Keyboard Shortcut — %@", gestureName]];
-    [shortcutPanel setReleasedWhenClosed:NO]; // released explicitly below
-    [shortcutPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
-
-    NSView *content = [shortcutPanel contentView];
-
-    NSTextField *hintLabel = PrefsLabel(@"Press the key combination, then click Save.", NSMakeRect(20, 114, 340, 18));
-    [hintLabel setAlignment:NSTextAlignmentLeft];
-    [hintLabel setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
-    [content addSubview:hintLabel];
-
-    shortcutField = [[[ShortcutCaptureField alloc] initWithFrame:NSMakeRect(20, 72, 340, 30)] autorelease];
-    [content addSubview:shortcutField];
-
-    NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
-    [cancelButton setTitle:@"Cancel"];
-    [cancelButton setTag:0];
-    // Deliberately no keyEquivalent: Esc (⎋) must stay capturable by the field.
-    [cancelButton setTarget:self];
-    [cancelButton setAction:@selector(modalPanelButton:)];
-    [content addSubview:cancelButton];
-
-    NSButton *saveButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
-    [saveButton setTitle:@"Save"];
-    [saveButton setTag:1];
-    // Deliberately no keyEquivalent: Return (↩) must stay capturable by the field.
-    [saveButton setTarget:self];
-    [saveButton setAction:@selector(modalPanelButton:)];
-    [content addSubview:saveButton];
-
-    // Center the panel on the preferences window.
-    NSWindow *prefsWindow = [self window];
-    if (prefsWindow != nil) {
-        NSRect prefsFrame = [prefsWindow frame];
-        NSRect panelFrame = [shortcutPanel frame];
-        [shortcutPanel setFrameOrigin:NSMakePoint(prefsFrame.origin.x + floor((prefsFrame.size.width - panelFrame.size.width) / 2.0),
-                                                 prefsFrame.origin.y + floor((prefsFrame.size.height - panelFrame.size.height) / 2.0))];
-    } else {
-        [shortcutPanel center];
-    }
-
-    [shortcutPanel makeKeyAndOrderFront:nil];
-    [shortcutPanel makeFirstResponder:shortcutField]; // capture keys immediately
-    NSInteger response = [NSApp runModalForWindow:shortcutPanel];
-
-    // Read the capture out before the teardown: the field dies with the panel
-    // below (the result dict retains the display string).
-    NSDictionary *result = nil;
-    if (response == NSModalResponseOK && [shortcutField hasCapture]) {
-        result = [NSDictionary dictionaryWithObjectsAndKeys:
-                  [shortcutField stringValue], @"Command",
-                  [NSNumber numberWithUnsignedInteger:[shortcutField capturedModifierFlags]], @"ModifierFlags",
-                  [NSNumber numberWithUnsignedShort:[shortcutField capturedKeyCode]], @"KeyCode",
-                  nil];
-    }
-
-    shortcutField = nil; // owned by the panel's view hierarchy
-    [shortcutPanel orderOut:nil];
-    [shortcutPanel setDelegate:nil]; // no delegate callbacks during teardown
-    [shortcutPanel release]; // balanced alloc/release: temporary panel, not a singleton
-    shortcutPanel = nil;
-    return result;
+    ShortcutCaptureField *field = [[[ShortcutCaptureField alloc] initWithFrame:NSMakeRect(0, 0, 350, 30)] autorelease];
+    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    if (![dialog capture:gestureName parent:self.window field:field] || !field.hasCapture) return nil;
+    return @{@"Command":field.stringValue, @"ModifierFlags":@(field.capturedModifierFlags), @"KeyCode":@(field.capturedKeyCode)};
 }
 
 #pragma mark - Launch at login

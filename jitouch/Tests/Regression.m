@@ -286,6 +286,8 @@ static void testAccessibilityHelp(void) {
 }
 
 @interface PrefsWindowController (PreviewTests)
+- (NSDictionary *)runShortcutCapturePanelForGestureName:(NSString *)gestureName;
+- (NSDictionary *)runAddApplicationPanelForDevice:(int)device;
 - (void)pickGestureInOutline:(NSOutlineView *)outline replacing:(NSDictionary *)old;
 - (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)names appName:(NSString *)app editing:(BOOL)editing;
 @end
@@ -297,18 +299,41 @@ static NSEvent *hoverEvent(NSEventType type, NSView *view) {
                                eventNumber:0 trackingNumber:0 userData:NULL];
 }
 
+static void testSettingsDialogs(void) {
+    PrefsWindowController *controller = [PrefsWindowController sharedController];
+    for (NSNumber *code in @[@36, @53]) {
+        [NSRunLoop.mainRunLoop performInModes:@[NSModalPanelRunLoopMode] block:^{
+            NSWindow *window = NSApp.modalWindow;
+            assert([window.firstResponder isKindOfClass:NSTextField.class]);
+            NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil
+                characters:code.intValue == 36 ? @"\r" : @"\033" charactersIgnoringModifiers:@""
+                isARepeat:NO keyCode:code.unsignedShortValue];
+            [window.firstResponder keyDown:event];
+            [NSApp stopModalWithCode:NSModalResponseOK];
+        }];
+        NSDictionary *shortcut = [controller runShortcutCapturePanelForGestureName:@"Test"];
+        assert([shortcut[@"KeyCode"] isEqual:code]);
+    }
+    [NSRunLoop.mainRunLoop performInModes:@[NSModalPanelRunLoopMode] block:^{
+        assert([NSApp.modalWindow.delegate isKindOfClass:JTSettingsDialog.class]);
+        [NSApp.modalWindow performClose:nil];
+    }];
+    assert(![controller runAddApplicationPanelForDevice:TRACKPAD]);
+    puts("PASS SwiftUI dialogs: capture Return and Escape, cancel application picker");
+}
+
 static void testGesturePreviews(void) {
     PrefsWindowController *controller = [PrefsWindowController sharedController];
     for (int device = TRACKPAD; device <= CHARRECOGNITION; device++) {
         NSArray *names = [GestureCatalog gesturesForDevice:device];
         [NSRunLoop.mainRunLoop performInModes:@[NSModalPanelRunLoopMode] block:^{
-            NSPopUpButton *popup = [controller valueForKey:@"addGesturePopup"];
-            GesturePreviewView *preview = popup.target;
+            JTSettingsDialog *dialog = (id)NSApp.modalWindow.delegate;
+            GesturePreviewView *preview = (id)dialog.preview;
             assert([preview isKindOfClass:GesturePreviewView.class]);
             assert([preview.ges isEqual:names.firstObject] && preview.hasAnimation);
             for (NSString *name in names) {
-                [popup selectItemWithTitle:name];
-                assert([popup sendAction:popup.action to:preview]);
+                dialog.selection = [names indexOfObject:name];
                 BOOL animates = ![name isEqual:@"All Unassigned Gestures"];
                 assert([preview.ges isEqual:name] && preview.hasAnimation == animates);
                 assert(preview.hidden == !animates);
@@ -911,6 +936,7 @@ int main(void) {
         testMenuSync();
         testLaunchAtLogin();
         testAccessibilityHelp();
+        testSettingsDialogs();
         testGesturePreviews();
         testOpenTargets();
         testFixedCommands();
