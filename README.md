@@ -1,31 +1,26 @@
 # Jitouch
 
-**Jitouch** is a Mac application that expands the set of multi-touch gestures for MacBook, Magic Mouse, and Magic Trackpad. These thoughtfully designed gestures enable users to perform frequent tasks more easily such as changing tabs in web browsers, closing windows, minimizing windows, changing spaces, and a lot more.
+Jitouch lets you assign shortcuts and actions to gestures on a MacBook trackpad, Magic Trackpad, or Magic Mouse. This fork includes gesture previews and preferences in the menu bar app.
 
-For more details, see https://www.jitouch.com/.
+## Build and run
 
-## Installation
+Use **macOS 27 or later** and **Xcode 27**. Open Xcode once to finish setup, then quit any running copy of Jitouch.
 
-Download `Install-Jitouch.pkg` from the [releases](https://github.com/aaronkollasch/jitouch/releases/latest) page.
-Double-click and follow the instructions to install.
+Run these commands in Terminal from the folder where you want to keep the project.
 
-## Troubleshooting
+```sh
+git clone https://github.com/hmalaspina/Jitouch.git
+cd Jitouch
+xcodebuild -project jitouch/Jitouch/Jitouch.xcodeproj \
+  -scheme Jitouch -configuration Release -derivedDataPath build build
+open build/Build/Products/Release/Jitouch.app
+```
 
-When opening the Jitouch preference pane for the first time, you may see an error message such as "Could not load Jitouch preference pane". If so, restarting your computer should fix this.
+## First launch
 
-After opening the Jitouch preference pane in System Preferences, a prompt should appear to give Jitouch accessibility permissions. If the prompt doesn't appear, try switching Jitouch off and on in the Jitouch preference pane. Otherwise, you will need to manually give Jitouch permissions.
-
-#### To manually give Jitouch permissions:
-- Go to the folder `/Library/PreferencePanes/Jitouch.prefPane/Contents/Resources/` in Finder. If you installed Jitouch for your user only, replace `/Library` with `~/Library`. This folder should contain an application named Jitouch.app.
-- Open System Preferences and go to "Security & Privacy -> Privacy -> Accessibility", which is a list labeled "Allow these apps to control your computer".
-- Click the lock to make changes, then drag Jitouch.app from Finder into that list.
-- Force restart Jitouch with `killall Jitouch` in the Terminal.
-
-## How to build from source
-
-1. Open jitouch/Jitouch/Jitouch.xcodeproj in Xcode and build the project. This will create Jitouch.app in the prefpane folder. For the highest performance, set the Build Configuration to Release.
-2. Open prefpane/Jitouch.xcodeproj in Xcode and build the project. This will create Jitouch.prefPane.
-3. Double-click Jitouch.prefPane to install Jitouch.
+1. Allow Jitouch in **System Settings → Privacy & Security → Accessibility**. If gestures don’t respond, quit Jitouch and run the `open` command again.
+2. Click the Jitouch menu bar icon and choose **Open Preferences…**.
+3. Hover over a gesture to preview it, or click **+** to add a mapping.
 
 ## License
 
