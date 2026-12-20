@@ -3,7 +3,7 @@
 ## Objectif
 Porter Jitouch sur macOS 27.3 et remplacer le `.prefPane` déprécié par une **fenêtre de préférences dans Jitouch.app**, ouverte via le menu de l'icône menu bar → « Open Preferences… ».
 
-## État : build vert, cœur validé, fenêtre de prefs fonctionnelle, C4 et C5 terminés
+## État : build vert, cœur validé, fenêtre de prefs fonctionnelle, C4/C5 terminés, C6a (raccourcis) terminé
 Commits (branche `main`, du plus ancien au plus récent) :
 - `3032e13` — Phase 0+1+2 : correctifs de build (deployment target 27.0, signature ad-hoc locale), correctif simulation clavier (`CGPostKeyboardEvent` → `CGEventCreateKeyboardEvent` + flags), `kIOMainPortDefault`, `@autoreleasepool`, `NSControlStateValueOn`, icône menu bar (`button.image`), `launchctl bootstrap/bootout`, suppression `LSSharedFileList`, `NSAppleEventsUsageDescription`.
 - `a4766e3` — Phase A : `PrefsWindowController` (fenêtre programmatique, onglet « General » : enable, show icon, click speed, sensitivity, character recognition, finger spacing, log level).
@@ -17,6 +17,7 @@ Commits (branche `main`, du plus ancien au plus récent) :
 - `2092b42` — C5b : « − » étendu aux lignes app → supprime TOUTE la règle app (comportement prefpane, pas de garde sur « All Applications") ; `deselectAll:` après suppression d'app (évite un double-clic destructeur).
 - `84a6ba1` — fix layout : placeholder « (aucune config) » centré (frame 22pt + 4 marges flexibles ; NSTextField aligne son texte en haut d'une frame haute).
 - `d85a331` — C5c : « All Applications » re-créable via « + App » (premier candidat, Path "" ) ; bouton « Defaults » par onglet device (alerte de confirmation prefpane → restaure la config par défaut de CE device via le pattern C3) ; refactor Settings : `+defaultCommandsForDevice:` extrait (les `*Default` deviennent des wrappers `setKey:`).
+- `74007c1` — C6a : capture de raccourci clavier. Item « Shortcut… » en fin du popup Command → panel modal de capture (champ privé `ShortcutCaptureField` : keyDown: pour touches simples, performKeyEquivalent: pour les combos à modificateurs — dispatchés comme key equivalents AVANT keyDown: —, flagsChanged: pour l'affichage live des modificateurs). Stockage format prefpane {Command: string d'affichage, IsAction:NO, ModifierFlags, KeyCode} via le pattern C3. Colonne Command : items dynamiques de menu (representedObject = combo complète → clic = ré-application du vrai raccourci, historique cliquable, accumulation intra-session acceptée, relancement = reset). Moteur : les raccourcis capturés stockent les keyCodes BRUTS et la branche shortcut de doCommand poste via la nouvelle `-[KeyUtility simulatePhysicalKeyCode:]` (SANS remap a[]) → reproduction des touches physiques sur tout layout (corrige l'inversion AZERTY a/q z/w préexistante du prefpane) ; les commandes action gardent leur remap. Log DEBUG = string Command layout-aware.
 
 Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes, reco de caractères, simulation clavier, édition des mappings, ajout/suppression de mappings C4, règles par app et restauration C5).
 
@@ -38,6 +39,8 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 - `NSAlert` en sheet : le completionHandler reçoit `NSAlertFirstButtonReturn` (**1000**), pas `NSModalResponseOK` (1) — vérifier dans NSAlert.h du SDK.
 - SDK macOS 27 : `-[NSOpenPanel allowedFileExtensions:]` n'existe plus (et `allowedContentTypes`/UTType exige de lier UniformTypeIdentifiers) → filtrer les .app via le delegate `panel:shouldEnableURL:` + filet de sécurité post-sélection.
 - Les configs par défaut des devices sont dans `Settings.m` : `+defaultCommandsForDevice:` (listes de gestes via la macro `ADD_GESTURE`) ; les `*Default` ne font que persister via `setKey:` — pour appliquer en mémoire, passer par le pattern C3 (`loadSettings2:`), jamais de relecture plist/cfprefsd.
+- **Capture de raccourcis** : les events avec modificateur Command arrivent en `performKeyEquivalent:` AVANT `keyDown:` → un champ de capture doit surcharger les DEUX (pattern MASShortcut/ShortcutRecorder). Ne pas reproduire l'event tap global du prefpane (interférence avec les taps du moteur).
+- **Convention keyCode du moteur** : la table `a[]` (KeyUtility.m) remappe des codes QWERTY-centriques vers le layout courant — elle ne sert que les commandes ACTION (`simulateKey:`). Les raccourcis capturés stockent des codes BRUTS et sont simulés via `simulatePhysicalKeyCode:` (sans remap) = sémantique « touche physique ». Ne pas mélanger les deux conventions.
 
 ## Build & test
 - Builder l'app : `cd jitouch/Jitouch && xcodebuild -project Jitouch.xcodeproj -scheme Jitouch -configuration Debug build`.
@@ -47,7 +50,7 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 ## Reste à faire (roadmap Option C)
 - ~~**C4** : ajout/suppression de mappings gesture→commande~~ **fait** (C4a `68c3125` + C4b `005dc16`, validés au runtime).
 - ~~**C5** : règles par application~~ **fait** (C5a `8879af4` ajout d'apps, C5b `2092b42` suppression de règles app, C5c `d85a331` « All Applications » re-créable + bouton « Defaults » par onglet ; fallback moteur déjà en place et validé au runtime).
-- **C6** : cas spéciaux — panels/sheets d'édition, capture de raccourci clavier (`IsAction=NO` → `ModifierFlags`+`KeyCode`), « Open File… »/« Open Website… » (`OpenFilePath`/`OpenURL`), gestes à commande imposée (Move/Resize, Auto Scroll), `GesturePreviewView`.
+- **C6** : cas spéciaux — ~~capture de raccourci clavier~~ **fait** (C6a `74007c1`) ; restent : « Open File… »/« Open Website… » (`OpenFilePath`/`OpenURL`), gestes à commande imposée (Move/Resize, Auto Scroll), `GesturePreviewView`, panels/sheets d'édition avancés.
 - Annexes : ajouter le family ID 111 à la liste en dur ; migration ARC (chantier lourd) ; test runtime du `launchctl` (nécessite un LaunchAgent configuré).
 
 ## Pour continuer
