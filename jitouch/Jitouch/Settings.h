@@ -61,10 +61,14 @@ extern BOOL isPrefPane;
 + (void)setKey:(NSString*)aKey withInt:(int)aValue;
 //+ (void)setKey:(NSString*)aKey withFloat:(float)aValue;
 + (void)setKey:(NSString*)aKey with:(id)aValue;
-//+ (void)trackpadDefault;
-//+ (void)magicMouseDefault;
-//+ (void)recognitionDefault;
-//+ (void)createDefaultPlist;
+// Default commands trees (C5c). defaultCommandsForDevice: builds and returns
+// the tree for a device (autoreleased; device constants in GestureCatalog.h);
+// the *Default wrappers persist it with setKey:with:.
++ (NSArray *)defaultCommandsForDevice:(int)device;
++ (void)trackpadDefault;
++ (void)magicMouseDefault;
++ (void)recognitionDefault;
++ (void)createDefaultPlist;
 + (void)loadSettings:(id)sender;
 + (void)loadSettings2:(NSDictionary*)newSettings;
 

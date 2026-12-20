@@ -30,12 +30,13 @@
     NSTextField *magicMousePlaceholder;
     NSTextField *recognitionPlaceholder;
 
-    // C4a/C4b/C5a: "−" (remove mapping), "+" (add mapping) and "+ App" (add
-    // application rule) buttons of the device tabs' bottom bars, in that
+    // C4a/C4b/C5a/C5c: "−" (remove mapping/app rule), "+" (add mapping),
+    // "+ App" (add application rule) and "Defaults" (restore the device's
+    // default commands tree) buttons of the device tabs' bottom bars, in that
     // order. Each button is tagged with its device
     // (TRACKPAD/MAGICMOUSE/CHARRECOGNITION) so a single action per button
-    // type (removeCommand: / addCommand: / addApplication:) serves all three
-    // tabs. The "+ App" buttons are always enabled.
+    // type (removeCommand: / addCommand: / addApplication: / restoreDefaults:)
+    // serves all three tabs. "+ App" and "Defaults" are always enabled.
     // Not retained (MRC): buttons are owned by the view hierarchy.
     NSButton *trackpadRemoveButton;
     NSButton *magicMouseRemoveButton;
@@ -46,6 +47,9 @@
     NSButton *trackpadAddAppButton;
     NSButton *magicMouseAddAppButton;
     NSButton *recognitionAddAppButton;
+    NSButton *trackpadDefaultsButton;
+    NSButton *magicMouseDefaultsButton;
+    NSButton *recognitionDefaultsButton;
 
     // C4b/C5a: transient modal panels ("Add Mapping", "Add Application") and
     // their popups. Only valid while a panel's modal loop runs. Not retained:

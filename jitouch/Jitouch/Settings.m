@@ -6,6 +6,7 @@
 //
 
 #import "Settings.h"
+#import "GestureCatalog.h" // TRACKPAD / MAGICMOUSE / CHARRECOGNITION device constants
 #import <CoreFoundation/CFPreferences.h>
 #import <CoreFoundation/CoreFoundation.h>
 
@@ -93,74 +94,75 @@ static int notSynchronize;
         CFPreferencesAppSynchronize(appID);
 }
 
+// Returns the default commands tree for a device (TRACKPAD, MAGICMOUSE or
+// CHARRECOGNITION — constants from GestureCatalog.h): a single
+// "All Applications" rule (empty Path) holding the device's default
+// gesture->command mappings, built with the ADD_GESTURE macro above (the
+// lists live ONLY here, the *Default wrappers below reuse them). Autoreleased
+// with immutable containers — callers needing a mutable tree round-trip it
+// through plist serialization (see PrefsWindowController mutableCommandTreeCopy:).
+// Returns nil for an unknown device.
++ (NSArray *)defaultCommandsForDevice:(int)device {
+    NSMutableArray *gestures1 = [[[NSMutableArray alloc] init] autorelease];
+    switch (device) {
+        case TRACKPAD:
+            ADD_GESTURE(gestures1, @"One-Fix Left-Tap", @"Previous Tab");
+            ADD_GESTURE(gestures1, @"One-Fix Right-Tap", @"Next Tab");
+            ADD_GESTURE(gestures1, @"One-Fix One-Slide", @"Move / Resize");
+            ADD_GESTURE(gestures1, @"One-Fix Two-Slide-Down", @"Close / Close Tab");
+            ADD_GESTURE(gestures1, @"One-Fix-Press Two-Slide-Down", @"Quit");
+            ADD_GESTURE(gestures1, @"Two-Fix Index-Double-Tap", @"Refresh");
+            ADD_GESTURE(gestures1, @"Three-Finger Tap", @"Middle Click");
+            ADD_GESTURE(gestures1, @"Pinky-To-Index", @"Zoom");
+            ADD_GESTURE(gestures1, @"Index-To-Pinky", @"Minimize");
+            //ADD_GESTURE(gestures1, @"Left-Side Scroll", @"Auto Scroll");
+            break;
+        case MAGICMOUSE:
+            ADD_GESTURE(gestures1, @"Middle-Fix Index-Near-Tap", @"Next Tab");
+            ADD_GESTURE(gestures1, @"Middle-Fix Index-Far-Tap", @"Previous Tab");
+            ADD_GESTURE(gestures1, @"Middle-Fix Index-Slide-Out", @"Close / Close Tab");
+            ADD_GESTURE(gestures1, @"Middle-Fix Index-Slide-In", @"Refresh");
+            ADD_GESTURE(gestures1, @"Three-Swipe-Up", @"Show Desktop");
+            ADD_GESTURE(gestures1, @"Three-Swipe-Down", @"Mission Control");
+            ADD_GESTURE(gestures1, @"V-Shape", @"Move / Resize");
+            ADD_GESTURE(gestures1, @"Middle Click", @"Middle Click");
+            break;
+        case CHARRECOGNITION:
+            ADD_GESTURE(gestures1, @"B", @"Launch Browser");
+            ADD_GESTURE(gestures1, @"F", @"Launch Finder");
+            ADD_GESTURE(gestures1, @"N", @"New");
+            ADD_GESTURE(gestures1, @"O", @"Open");
+            ADD_GESTURE(gestures1, @"S", @"Save");
+            ADD_GESTURE(gestures1, @"T", @"New Tab");
+            ADD_GESTURE(gestures1, @"Up", @"Copy");
+            ADD_GESTURE(gestures1, @"Down", @"Paste");
+
+            ADD_GESTURE(gestures1, @"/ Up", @"Maximize");
+            ADD_GESTURE(gestures1, @"Left", @"Maximize Left");
+            ADD_GESTURE(gestures1, @"Right", @"Maximize Right");
+            ADD_GESTURE(gestures1, @"/ Down", @"Un-Maximize");
+            break;
+        default:
+            return nil; // gestures1 is autoreleased: the pool cleans it up
+    }
+    NSDictionary *app1 = [NSDictionary dictionaryWithObjectsAndKeys:
+                          @"All Applications", @"Application",
+                          @"", @"Path",
+                          gestures1, @"Gestures",
+                          nil];
+    return [NSArray arrayWithObject:app1];
+}
+
 + (void)recognitionDefault {
-    NSMutableArray *gestures1 = [[NSMutableArray alloc] init];
-    ADD_GESTURE(gestures1, @"B", @"Launch Browser");
-    ADD_GESTURE(gestures1, @"F", @"Launch Finder");
-    ADD_GESTURE(gestures1, @"N", @"New");
-    ADD_GESTURE(gestures1, @"O", @"Open");
-    ADD_GESTURE(gestures1, @"S", @"Save");
-    ADD_GESTURE(gestures1, @"T", @"New Tab");
-    ADD_GESTURE(gestures1, @"Up", @"Copy");
-    ADD_GESTURE(gestures1, @"Down", @"Paste");
-
-    ADD_GESTURE(gestures1, @"/ Up", @"Maximize");
-    ADD_GESTURE(gestures1, @"Left", @"Maximize Left");
-    ADD_GESTURE(gestures1, @"Right", @"Maximize Right");
-    ADD_GESTURE(gestures1, @"/ Down", @"Un-Maximize");
-
-    NSDictionary *app1 = [NSDictionary dictionaryWithObjectsAndKeys:@"All Applications", @"Application", @"", @"Path", gestures1, @"Gestures", nil];
-
-    NSMutableArray *apps = [[NSMutableArray alloc] init];
-    [apps addObject:app1];
-
-    [Settings setKey:@"RecognitionCommands" with:apps];
-    [apps release];
-    [gestures1 release];
+    [Settings setKey:@"RecognitionCommands" with:[Settings defaultCommandsForDevice:CHARRECOGNITION]];
 }
 
 + (void)trackpadDefault {
-    NSMutableArray *gestures1 = [[NSMutableArray alloc] init];
-    ADD_GESTURE(gestures1, @"One-Fix Left-Tap", @"Previous Tab");
-    ADD_GESTURE(gestures1, @"One-Fix Right-Tap", @"Next Tab");
-    ADD_GESTURE(gestures1, @"One-Fix One-Slide", @"Move / Resize");
-    ADD_GESTURE(gestures1, @"One-Fix Two-Slide-Down", @"Close / Close Tab");
-    ADD_GESTURE(gestures1, @"One-Fix-Press Two-Slide-Down", @"Quit");
-    ADD_GESTURE(gestures1, @"Two-Fix Index-Double-Tap", @"Refresh");
-    ADD_GESTURE(gestures1, @"Three-Finger Tap", @"Middle Click");
-    ADD_GESTURE(gestures1, @"Pinky-To-Index", @"Zoom");
-    ADD_GESTURE(gestures1, @"Index-To-Pinky", @"Minimize");
-    //ADD_GESTURE(gestures1, @"Left-Side Scroll", @"Auto Scroll");
-
-    NSDictionary *app1 = [NSDictionary dictionaryWithObjectsAndKeys:@"All Applications", @"Application", @"", @"Path", gestures1, @"Gestures", nil];
-
-    NSMutableArray *apps = [[NSMutableArray alloc] init];
-    [apps addObject:app1];
-
-    [Settings setKey:@"TrackpadCommands" with:apps];
-
-    [apps release];
-    [gestures1 release];
+    [Settings setKey:@"TrackpadCommands" with:[Settings defaultCommandsForDevice:TRACKPAD]];
 }
 
 + (void)magicMouseDefault {
-    NSMutableArray *gestures1 = [[NSMutableArray alloc] init];
-    ADD_GESTURE(gestures1, @"Middle-Fix Index-Near-Tap", @"Next Tab");
-    ADD_GESTURE(gestures1, @"Middle-Fix Index-Far-Tap", @"Previous Tab");
-    ADD_GESTURE(gestures1, @"Middle-Fix Index-Slide-Out", @"Close / Close Tab");
-    ADD_GESTURE(gestures1, @"Middle-Fix Index-Slide-In", @"Refresh");
-    ADD_GESTURE(gestures1, @"Three-Swipe-Up", @"Show Desktop");
-    ADD_GESTURE(gestures1, @"Three-Swipe-Down", @"Mission Control");
-    ADD_GESTURE(gestures1, @"V-Shape", @"Move / Resize");
-    ADD_GESTURE(gestures1, @"Middle Click", @"Middle Click");
-
-    NSDictionary *app1 = [NSDictionary dictionaryWithObjectsAndKeys:@"All Applications", @"Application", @"", @"Path", gestures1, @"Gestures", nil];
-
-    NSMutableArray *apps = [[NSMutableArray alloc] init];
-    [apps addObject:app1];
-    [Settings setKey:@"MagicMouseCommands" with:apps];
-    [apps release];
-    [gestures1 release];
+    [Settings setKey:@"MagicMouseCommands" with:[Settings defaultCommandsForDevice:MAGICMOUSE]];
 }
 
 + (void)createDefaultPlist {
