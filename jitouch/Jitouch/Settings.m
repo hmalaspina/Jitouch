@@ -45,7 +45,7 @@ NSMutableArray *recognitionCommands;
 }
 
 + (BOOL)writeValues:(NSDictionary *)values {
-    BOOL saved = [JTPreferenceStore writeValues:values domain:(NSString *)appID synchronize:^BOOL{
+    BOOL saved = [JTPreferenceStore writeValues:values domain:(__bridge NSString *)appID synchronize:^BOOL{
         return [self synchronizePreferences];
     }];
     if (!saved) {
@@ -118,20 +118,20 @@ NSMutableArray *recognitionCommands;
     for (NSArray *commands in @[trackpadCommands, magicMouseCommands, recognitionCommands]) {
         JTCommandResolver *resolver = [[JTCommandResolver alloc] initWithCommands:commands];
         [next addObject:resolver];
-        [resolver release];
     }
-    NSArray *previous;
+    // Release the old map after dropping the lock.
+    __attribute__((objc_precise_lifetime)) NSArray *previous;
     @synchronized ([Settings class]) {
         previous = commandMaps;
         commandMaps = next;
     }
-    [previous release];
+    (void)previous;
 }
 
 + (JTCommandResolver *)resolverForDevice:(int)device {
     if (device < TRACKPAD || device > CHARRECOGNITION) return nil;
     @synchronized ([Settings class]) {
-        return [[commandMaps[device] retain] autorelease];
+        return commandMaps[device];
     }
 }
 
@@ -160,10 +160,9 @@ NSMutableArray *recognitionCommands;
 }
 
 + (void)loadSettings {
-    NSDictionary *values = [JTPreferenceStore loadDomain:(NSString *)appID seed:^(NSDictionary *missing) {
+    NSDictionary *values = [JTPreferenceStore loadDomain:(__bridge NSString *)appID seed:^(NSDictionary *missing) {
         [self writeValues:missing];
     }];
-    [settings release];
     settings = [values mutableCopy];
     [self publishSettings];
 }

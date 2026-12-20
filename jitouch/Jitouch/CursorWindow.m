@@ -19,7 +19,6 @@
 
         cursorView = [[CursorView alloc] initWithFrame:[self frame]];
         [self setContentView:cursorView];
-        [cursorView release];
     }
     return self;
 }

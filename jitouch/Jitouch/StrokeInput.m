@@ -24,7 +24,6 @@ BOOL JTHasHintTimer(void) { return mouseHintTimer != nil; }
 
 static void stopMouseHint(void) {
     [mouseHintTimer invalidate];
-    [mouseHintTimer release];
     mouseHintTimer = nil;
 }
 
@@ -36,9 +35,6 @@ void initializeStrokeInput(void) {
 
 void releaseStrokeInput(void) {
     stopMouseHint();
-    [gestureWindow release];
-    [trackpadStroke release];
-    [mouseDrawing release];
     gestureWindow = nil;
     trackpadStroke = mouseDrawing = nil;
 }
@@ -145,10 +141,10 @@ int mouseRecognizer(float x, float y, int step) {
                     }
                 }
                 stopMouseHint();
-                mouseHintTimer = [[NSTimer scheduledTimerWithTimeInterval:hintWaitTime repeats:NO block:^(NSTimer *timer) {
+                mouseHintTimer = [NSTimer scheduledTimerWithTimeInterval:hintWaitTime repeats:NO block:^(NSTimer *timer) {
                     NSString *hint = [mouseDrawing resultWithDeltaY:hintDeltaY width:hintWidth height:hintHeight];
                     [gestureWindow setHintText:hint];
-                }] retain];
+                }];
                 hintDeltaY = y - firstPos[1];
                 hintWidth = right - left;
                 hintHeight = top - bottom;

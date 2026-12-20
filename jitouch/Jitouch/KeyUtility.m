@@ -18,7 +18,7 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
         a[i] = (CGKeyCode)i;
 
     TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
-    NSString *inputSource = source ? (NSString *)TISGetInputSourceProperty(source, kTISPropertyLocalizedName) : nil;
+    NSString *inputSource = source ? (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyLocalizedName) : nil;
     if ([inputSource isEqualToString:@"Dvorak"] || [inputSource isEqualToString:@"Svorak"]) {
         a[13] = 43; //w -> ,
         a[12] = 7;  //q -> x
@@ -43,17 +43,15 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
 }
 
 - (void)dealloc {
-    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDistributedCenter(), self,
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDistributedCenter(), (__bridge void *)self,
                                        kTISNotifySelectedKeyboardInputSourceChanged, NULL);
-    [keyMap release];
-    [super dealloc];
 }
 
 - (id)init {
     self = [super init];
     if (self) {
         languageChanged(NULL, NULL, NULL, NULL, NULL);
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), self, languageChanged, kTISNotifySelectedKeyboardInputSourceChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), (__bridge void *)self, languageChanged, kTISNotifySelectedKeyboardInputSourceChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         keyMap = [[NSMutableDictionary alloc] init];
         for (CGKeyCode i = 0; i < 128; i++) {
             [keyMap setObject:[NSNumber numberWithUnsignedInt:i] forKey:[KeyUtility codeToChar:i]];

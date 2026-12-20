@@ -39,7 +39,7 @@ static void testPreferences(void) {
 @end
 
 static void testInvalidPreferences(void) {
-    NSDictionary *original = [[settings copy] autorelease];
+    NSDictionary *original = [settings copy];
     __block int warnings = 0;
     id observer = [NSNotificationCenter.defaultCenter addObserverForName:JTSettingsSaveFailed
         object:nil queue:nil usingBlock:^(NSNotification *note) { warnings++; }];
@@ -56,14 +56,13 @@ static void testInvalidPreferences(void) {
                           @"OpenURL":@"file:///tmp/test"}]}];
     NSDictionary *invalid = @{@"Sensitivity":@999, @"ClickSpeed":@[], @"enAll":@"yes",
                               @"TrackpadCommands":tree, @"MagicMouseCommands":@42};
-    CFPreferencesSetMultiple((CFDictionaryRef)invalid, NULL, appID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetMultiple((__bridge CFDictionaryRef)invalid, NULL, appID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     assert(CFPreferencesAppSynchronize(appID));
     [Settings loadSettings];
     assert(!enAll && stvt == 4.6666f && clickSpeed == 0.25f && !magicMouseCommands.count);
     assert(trackpadCommands.count == 1 && [trackpadCommands[0][@"Gestures"] isEqual:@[good]]);
-    NSArray *raw = (NSArray *)CFPreferencesCopyAppValue(CFSTR("TrackpadCommands"), appID);
+    NSArray *raw = (__bridge_transfer NSArray *)CFPreferencesCopyAppValue(CFSTR("TrackpadCommands"), appID);
     assert([raw isEqual:tree]);
-    [raw release];
     assert([Settings setValues:original]);
     [Settings loadSettings];
     puts("PASS failed preference batch rollback, warning and malformed saved settings");
@@ -72,8 +71,8 @@ static void testInvalidPreferences(void) {
 // Each angle is one movement sample. Run the same traces through both
 // independent recognizers before and after changes to the scoring engine.
 static void testRecognition(void) {
-    JTStrokeRecognizer *pad = [[[JTStrokeRecognizer alloc] init] autorelease];
-    JTStrokeRecognizer *mouse = [[[JTStrokeRecognizer alloc] init] autorelease];
+    JTStrokeRecognizer *pad = [[JTStrokeRecognizer alloc] init];
+    JTStrokeRecognizer *mouse = [[JTStrokeRecognizer alloc] init];
     const struct { const char *name; int count; int angles[8]; } traces[] = {
         {"?", 0, {}}, {"Right", 2, {0, 0}}, {"Left", 2, {179, -179}},
         {"Up", 2, {90, 90}}, {"Down", 2, {-90, -90}},
@@ -166,7 +165,7 @@ static void testMenuSync(void) {
     [Settings setKey:@"ShowIcon" withInt:0];
     [Settings setKey:@"enAll" withInt:1];
     [Settings applyScalarSettings];
-    JitouchAppDelegate *delegate = [[[JitouchAppDelegate alloc] init] autorelease];
+    JitouchAppDelegate *delegate = [[JitouchAppDelegate alloc] init];
     PrefsWindowController *controller = [PrefsWindowController sharedController];
     @autoreleasepool { [controller loadWindow]; }
     JTSettingsModel *model = modelFor(controller);
@@ -215,7 +214,7 @@ static void testMenuSync(void) {
 @end
 
 static void testLaunchAtLogin(void) {
-    TestLoginPreferences *controller = [[[TestLoginPreferences alloc] initWithWindow:nil] autorelease];
+    TestLoginPreferences *controller = [[TestLoginPreferences alloc] initWithWindow:nil];
     [controller loadWindow];
     JTSettingsModel *model = modelFor(controller);
     assert(!model.launchAtLogin && controller.changes == 0);
@@ -260,7 +259,7 @@ static void renderSettings(PrefsWindowController *controller) {
 }
 
 static void testAccessibilityHelp(void) {
-    TestAccessibilityPreferences *controller = [[[TestAccessibilityPreferences alloc] initWithWindow:nil] autorelease];
+    TestAccessibilityPreferences *controller = [[TestAccessibilityPreferences alloc] initWithWindow:nil];
     [controller loadWindow];
     [controller.window setContentSize:controller.window.contentMinSize];
     [controller.window.contentView layoutSubtreeIfNeeded];
@@ -356,11 +355,10 @@ static void testGesturePreviews(void) {
     assert(popover.shown);
     GesturePreviewView *view = (GesturePreviewView *)popover.contentViewController.view;
     assert([view.ges isEqual:[outline itemAtRow:1][@"Gesture"]]);
-    NSTimer *timer = [[view valueForKey:@"timer"] retain];
+    NSTimer *timer = [view valueForKey:@"timer"];
     assert(timer.valid);
     [cell mouseExited:hoverEvent(NSEventTypeMouseExited, cell)];
     assert(!timer.valid && ![cell valueForKey:@"previewPopover"]);
-    [timer release];
     [controller.window orderOut:nil];
     puts("PASS gesture previews: all devices, popup changes, drawing, fallback and hover cleanup");
 }
@@ -375,10 +373,6 @@ static void testGesturePreviews(void) {
 @implementation TestFilePreferences
 - (NSString *)chooseWebsite:(NSString *)current { return [self websiteAddress:self.choice]; }
 - (NSString *)chooseFileForPath:(NSString *)path { return self.choice; }
-- (void)dealloc {
-    [_choice release];
-    [super dealloc];
-}
 @end
 
 static NSPopUpButton *commandPopup(NSOutlineView *outline) {
@@ -407,10 +401,6 @@ static void selectCommand(NSOutlineView *outline, NSString *title) {
     assert([names containsObject:self.gesture]);
     return self.gesture;
 }
-- (void)dealloc {
-    [_gesture release];
-    [super dealloc];
-}
 @end
 
 static JTDevicePanel *panelFor(PrefsWindowController *controller, int device) {
@@ -425,7 +415,7 @@ static void testDevicePanels(void) {
     NSDictionary *original = [settings dictionaryWithValuesForKeys:keys];
     assert(([Settings setValues:@{keys[0]:@[], keys[1]:@[], keys[2]:@[]}]));
     [Settings publishSettings];
-    TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
+    TestMappingPreferences *controller = [[TestMappingPreferences alloc] initWithWindow:nil];
     [controller loadWindow];
     [controller refreshFromSettingsIncludingMappings:YES];
     NSTabView *tabs = [controller valueForKey:@"mainTabView"];
@@ -502,7 +492,7 @@ static void testMappingEditor(void) {
     NSDictionary *entry = @{@"Gesture":@"A", @"Command":@"Open", @"Enable":@YES,
                             @"OpenURL":@"https://example.org", @"Extra":@42};
     NSDictionary *app = @{@"Application":@"Finder", @"Gestures":@[entry], @"Extra":@"kept"};
-    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:@[app]] autorelease];
+    JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:@[app]];
     assert(![editor appendApplication:@"Finder" path:@""]);
     assert(![editor remove:1 gesture:NSNotFound]);
     NSDictionary *shortcut = @{@"Command":@"⌘Q", @"KeyCode":@12, @"ModifierFlags":@1048576};
@@ -524,7 +514,7 @@ static void testMappingEdits(void) {
         @{@"Gesture":@"B", @"Command":@"Open", @"IsAction":@YES, @"Enable":@NO, @"OpenURL":@"https://example.org"}
     ]}]];
     [Settings publishSettings];
-    TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
+    TestMappingPreferences *controller = [[TestMappingPreferences alloc] initWithWindow:nil];
     [controller loadWindow];
     NSTabView *tabs = [controller valueForKey:@"mainTabView"];
     assert([tabs.selectedTabViewItem.identifier isEqual:@"Recognition"]);
@@ -549,7 +539,7 @@ static void testMappingEdits(void) {
 }
 
 static void testFixedCommands(void) {
-    TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
+    TestMappingPreferences *controller = [[TestMappingPreferences alloc] initWithWindow:nil];
     [controller loadWindow];
     for (NSString *name in @[@"One-Fix One-Slide", @"V-Shape", @"Left-Side Scroll", @"Right-Side Scroll"]) {
         BOOL mouse = [name isEqual:@"V-Shape"];
@@ -619,7 +609,7 @@ static void testOpenTargets(void) {
         [NSApp stopModalWithCode:NSAlertFirstButtonReturn];
     }];
     assert(!confirmAppleScript(@"/tmp/Cancelled.scpt"));
-    TestFilePreferences *controller = [[[TestFilePreferences alloc] initWithWindow:nil] autorelease];
+    TestFilePreferences *controller = [[TestFilePreferences alloc] initWithWindow:nil];
     [controller loadWindow];
     assert(![controller websiteAddress:@" "]);
     assert(![controller websiteAddress:@"file:///tmp/test"]);
@@ -755,7 +745,6 @@ static void testResolutionRules(void) {
     ];
     [Settings publishSettings];
     rule[@"Command"] = @"Changed";
-    [rule release];
     assert([[[Settings mappingForDevice:TRACKPAD application:@"Microsoft Word" gesture:@"Tap"
                      includeUnassigned:YES] objectForKey:@"Command"] isEqual:@"Local"]);
     assert(![Settings mappingForDevice:TRACKPAD application:@"Microsoft Word" gesture:@"Other" includeUnassigned:NO]);
@@ -795,7 +784,6 @@ static void testConcurrentMappings(void) {
         [Settings publishSettings];
     }
     dispatch_group_wait(readers, DISPATCH_TIME_FOREVER);
-    dispatch_release(readers);
     assert([old[@"Command"] isEqual:@"First"]);
     puts("PASS 40000 concurrent mapping lookups, 1000 reloads and fallback rules");
 }
@@ -817,7 +805,7 @@ static void testWindows(void) {
     assert(!setWindowSize(own, 100, 100));
     AXUIElementRef equivalent = AXUIElementCreateApplication(getpid());
     AXUIElementRef other = AXUIElementCreateApplication(getppid());
-    JTWindowHistory *history = [[[JTWindowHistory alloc] initWithCapacity:1] autorelease];
+    JTWindowHistory *history = [[JTWindowHistory alloc] initWithCapacity:1];
     NSRect original = NSMakeRect(10, 20, 700, 500);
     NSRect full = NSMakeRect(0, 0, 1600, 1000);
     NSRect half = NSMakeRect(800, 0, 800, 1000);
@@ -892,8 +880,7 @@ static void testKeyboardAndHints(void) {
     [keyboard simulateKeyCode:123 ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
     [keyboard simulateKeyCode:128 ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
     assert(keyboard->calls == 1 && keyboard->last == 123);
-    [keyboard release];
-    JTStrokeOverlay *overlay = [[[JTStrokeOverlay alloc] init] autorelease];
+    JTStrokeOverlay *overlay = [[JTStrokeOverlay alloc] init];
     [overlay setUpWindowForTrackpad];
     [overlay addPointX:0.2 Y:0.4];
     [overlay addPointX:0.6 Y:0.5];
@@ -927,7 +914,7 @@ static void testAboutView(void) {
 static void testMainMenu(const char *path) {
     NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
     assert(data.length);
-    NSNib *nib = [[[NSNib alloc] initWithNibData:data bundle:nil] autorelease];
+    NSNib *nib = [[NSNib alloc] initWithNibData:data bundle:nil];
     NSArray *objects = nil;
     assert([nib instantiateWithOwner:NSApp topLevelObjects:&objects]);
     assert([NSApp.delegate isKindOfClass:JitouchAppDelegate.class]);
@@ -938,7 +925,7 @@ static void testMainMenu(const char *path) {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        assert([(NSString *)appID hasPrefix:@"com.jitouch.tests."]);
+        assert([(__bridge NSString *)appID hasPrefix:@"com.jitouch.tests."]);
         [NSApplication sharedApplication];
         assert(argc == 2);
         testMainMenu(argv[1]);
@@ -967,7 +954,7 @@ int main(int argc, const char *argv[]) {
         testFrames();
         testKeyboardAndHints();
         testAboutView();
-        CFPreferencesSetMultiple(NULL, (CFArrayRef)settings.allKeys, appID,
+        CFPreferencesSetMultiple(NULL, (__bridge CFArrayRef)settings.allKeys, appID,
                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesAppSynchronize(appID);
     }

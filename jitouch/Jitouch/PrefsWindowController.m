@@ -3,7 +3,6 @@
 //  Jitouch
 //
 //  AppKit window and mapping editors for the SwiftUI settings panels.
-//  MRC (non-ARC): controls are autoreleased then retained by the view hierarchy.
 //  The controller retains its window across close and reopen.
 //
 
@@ -82,8 +81,7 @@
     capturedModifierFlags = [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
     hasCapture = YES;
     NSString *display = [self displayStringForEvent:event];
-    [capturedDisplayString release];
-    capturedDisplayString = [display retain];
+    capturedDisplayString = display;
     [self setTextColor:[NSColor labelColor]];
     [self setStringValue:display];
 }
@@ -131,10 +129,6 @@
     }
 }
 
-- (void)dealloc {
-    [capturedDisplayString release];
-    [super dealloc];
-}
 
 // Builds the capture string for the command menu: modifiers in the order
 // ⌃ ⌥ ⇧ ⌘ (Control, Option, Shift, Command), then the special key name by
@@ -199,15 +193,15 @@
 
 // Keep the view-based source list separate from the gesture outlines.
 @interface PrefsSidebarController : NSViewController <NSTableViewDataSource, NSTableViewDelegate>
-@property (nonatomic, assign) NSTabView *tabs;
+@property (nonatomic, weak) NSTabView *tabs;
 @end
 
 @implementation PrefsSidebarController
 
 - (void)loadView {
-    NSView *root = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSidebarWidth, 600)] autorelease];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSidebarWidth, 600)];
     self.view = root;
-    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:root.bounds] autorelease];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:root.bounds];
     scroll.drawsBackground = NO;
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.automaticallyAdjustsContentInsets = NO;
@@ -219,13 +213,13 @@
         [scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor]
     ]];
 
-    NSTableView *list = [[[NSTableView alloc] initWithFrame:scroll.bounds] autorelease];
+    NSTableView *list = [[NSTableView alloc] initWithFrame:scroll.bounds];
     list.headerView = nil;
     list.style = NSTableViewStyleSourceList;
     list.backgroundColor = NSColor.clearColor;
     list.rowHeight = 36;
     list.allowsEmptySelection = NO;
-    NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier:@"Section"] autorelease];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"Section"];
     column.width = NSWidth(list.bounds);
     [list addTableColumn:column];
     scroll.documentView = list;
@@ -245,7 +239,7 @@
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     NSArray *symbols = @[@"gearshape.fill", @"rectangle.and.hand.point.up.left", @"magicmouse.fill", @"pencil.and.outline", @"info.circle.fill"];
     NSArray *colors = @[NSColor.systemGrayColor, NSColor.systemBlueColor, NSColor.systemTealColor, NSColor.systemPurpleColor, NSColor.systemIndigoColor];
-    NSTableCellView *cell = [[[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, tableView.rowHeight)] autorelease];
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, tableView.rowHeight)];
     NSImageView *icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbols[row] accessibilityDescription:nil]];
     icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
     icon.contentTintColor = NSColor.whiteColor;
@@ -288,14 +282,10 @@ static NSString *PrefsFileTitle(NSString *path) {
 // Each device keeps its own menu of built-in actions and captured shortcuts.
 // Popups take a copy so selecting a command only changes that gesture.
 @interface PrefsCommandColumn : NSTableColumn
-@property (nonatomic, retain) NSMenu *commands;
+@property (nonatomic, strong) NSMenu *commands;
 @end
 
 @implementation PrefsCommandColumn
-- (void)dealloc {
-    [_commands release];
-    [super dealloc];
-}
 @end
 
 @interface PrefsGestureRow : NSTableRowView
@@ -336,7 +326,6 @@ static void showGesture(GesturePreviewView *preview, NSString *name, int device)
         NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
         NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil];
         [self addTrackingArea:area];
-        [area release];
     }
     return self;
 }
@@ -350,11 +339,11 @@ static void showGesture(GesturePreviewView *preview, NSString *name, int device)
 - (void)showPreview {
     if (previewPopover || !self.window.visible || NSIsEmptyRect(self.visibleRect)) return;
     int device = (int)self.textField.tag;
-    GesturePreviewView *preview = [[[GesturePreviewView alloc] initWithDevice:device] autorelease];
+    GesturePreviewView *preview = [[GesturePreviewView alloc] initWithDevice:device];
     showGesture(preview, self.textField.stringValue, device);
     if (!preview.hasAnimation) return;
 
-    NSViewController *controller = [[[NSViewController alloc] init] autorelease];
+    NSViewController *controller = [[NSViewController alloc] init];
     controller.view = preview;
     previewPopover = [[NSPopover alloc] init];
     previewPopover.animates = NO;
@@ -367,7 +356,6 @@ static void showGesture(GesturePreviewView *preview, NSString *name, int device)
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showPreview) object:nil];
     [(GesturePreviewView *)previewPopover.contentViewController.view stopTimer];
     [previewPopover close];
-    [previewPopover release];
     previewPopover = nil;
 }
 
@@ -404,10 +392,10 @@ static void showGesture(GesturePreviewView *preview, NSString *name, int device)
     return shared;
 }
 
-#pragma mark - Control factories (autoreleased; retained by the view hierarchy)
+#pragma mark - Control factories
 
 static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL action) {
-    NSSwitch *sw = [[[NSSwitch alloc] initWithFrame:NSZeroRect] autorelease];
+    NSSwitch *sw = [[NSSwitch alloc] initWithFrame:NSZeroRect];
     [sw setPrefersCompactControlSizeMetrics:YES];
     [sw sizeToFit];
     NSRect frame = [sw frame];
@@ -441,11 +429,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
-- (void)dealloc {
-    [settingsModel release];
-    [devicePanels release];
-    [super dealloc];
-}
 
 - (void)loadWindow {
     NSRect contentRect = NSMakeRect(0, 0, 796, 658);
@@ -462,16 +445,15 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     window.hidesOnDeactivate = NO;
     window.title = @"General";
     window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
-    window.toolbar = [[[NSToolbar alloc] initWithIdentifier:@"JitouchSettings"] autorelease];
+    window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"JitouchSettings"];
     window.titlebarAppearsTransparent = YES;
     window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
     window.contentMinSize = NSMakeSize(700, 638);
     [self setWindow:window];
-    [window release];
 
-    NSViewController *detail = [[[NSViewController alloc] init] autorelease];
-    detail.view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(contentRect) - kSidebarWidth, NSHeight(contentRect))] autorelease];
-    mainTabView = [[[NSTabView alloc] initWithFrame:detail.view.bounds] autorelease];
+    NSViewController *detail = [[NSViewController alloc] init];
+    detail.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(contentRect) - kSidebarWidth, NSHeight(contentRect))];
+    mainTabView = [[NSTabView alloc] initWithFrame:detail.view.bounds];
     mainTabView.tabViewType = NSNoTabsNoBorder;
     mainTabView.drawsBackground = NO;
     mainTabView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -484,7 +466,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [mainTabView.trailingAnchor constraintEqualToAnchor:area.trailingAnchor]
     ]];
 
-    NSTabViewItem *generalItem = [[[NSTabViewItem alloc] initWithIdentifier:@"General"] autorelease];
+    NSTabViewItem *generalItem = [[NSTabViewItem alloc] initWithIdentifier:@"General"];
     [generalItem setLabel:@"General"];
     settingsModel = [[JTSettingsModel alloc] initWithActions:self];
     generalItem.view = [settingsModel makeGeneralView];
@@ -501,9 +483,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSInteger index = [mainTabView indexOfTabViewItemWithIdentifier:lastTab ?: @"General"];
     [mainTabView selectTabViewItemAtIndex:index == NSNotFound ? 0 : index];
     window.title = mainTabView.selectedTabViewItem.label;
-    PrefsSidebarController *sidebar = [[[PrefsSidebarController alloc] init] autorelease];
+    PrefsSidebarController *sidebar = [[PrefsSidebarController alloc] init];
     sidebar.tabs = mainTabView;
-    NSSplitViewController *split = [[[NSSplitViewController alloc] init] autorelease];
+    NSSplitViewController *split = [[NSSplitViewController alloc] init];
     split.splitView.vertical = YES;
     NSSplitViewItem *navigation = [NSSplitViewItem sidebarWithViewController:sidebar];
     navigation.canCollapse = NO;
@@ -518,7 +500,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)addAboutTab {
-    NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:@"About"] autorelease];
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@"About"];
     item.label = @"About";
     item.view = [JTAboutPanel makeView];
     [mainTabView addTabViewItem:item];
@@ -548,7 +530,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Finger spacing calibration
 
 - (void)calibrateSpacing:(id)sender {
-    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    JTSettingsDialog *dialog = [[JTSettingsDialog alloc] init];
     NSModalResponse response;
     do {
         __block float threshold = 0;
@@ -598,9 +580,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (NSOutlineView *)addDeviceTab:(int)device {
     NSString *label = [self deviceNameForDevice:device];
-    NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:label] autorelease];
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:label];
     item.label = label;
-    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)];
     [scroll setHasVerticalScroller:YES];
     [scroll setHasHorizontalScroller:YES];
     scroll.borderType = NSNoBorder;
@@ -608,9 +590,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     scroll.layer.cornerRadius = kCardCornerRadius;
     scroll.layer.masksToBounds = YES;
 
-    NSOutlineView *outline = [[[NSOutlineView alloc] initWithFrame:[scroll bounds]] autorelease];
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:[scroll bounds]];
 
-    NSTableColumn *gestureCol = [[[NSTableColumn alloc] initWithIdentifier:@"Gesture"] autorelease];
+    NSTableColumn *gestureCol = [[NSTableColumn alloc] initWithIdentifier:@"Gesture"];
     [[gestureCol headerCell] setStringValue:@"Gesture"];
     // Start narrow so AppKit can fit all columns before the first SwiftUI layout.
     gestureCol.minWidth = 152;
@@ -619,12 +601,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [gestureCol setEditable:NO]; // gesture names stay read-only
     [outline addTableColumn:gestureCol];
 
-    PrefsCommandColumn *commandCol = [[[PrefsCommandColumn alloc] initWithIdentifier:@"Command"] autorelease];
+    PrefsCommandColumn *commandCol = [[PrefsCommandColumn alloc] initWithIdentifier:@"Command"];
     commandCol.title = @"Command";
     commandCol.width = 164;
     commandCol.minWidth = 110;
     commandCol.resizingMask = NSTableColumnUserResizingMask;
-    NSMenu *commandMenu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    NSMenu *commandMenu = [[NSMenu alloc] initWithTitle:@""];
     for (NSString *title in [GestureCatalog commandsForDevice:device]) {
         if ([title isEqualToString:@"---"])
             [commandMenu addItem:[NSMenuItem separatorItem]];
@@ -638,7 +620,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     commandCol.commands = commandMenu;
     [outline addTableColumn:commandCol];
 
-    NSTableColumn *enableCol = [[[NSTableColumn alloc] initWithIdentifier:@"Enable"] autorelease];
+    NSTableColumn *enableCol = [[NSTableColumn alloc] initWithIdentifier:@"Enable"];
     enableCol.title = @"Enabled";
     enableCol.headerCell.alignment = NSTextAlignmentCenter;
     enableCol.width = 72;
@@ -658,7 +640,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     outline.autoresizingMask = NSViewWidthSizable;
     outline.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
     [scroll setDocumentView:outline];
-    JTDevicePanel *panel = [[[JTDevicePanel alloc] initWithDevice:device actions:self] autorelease];
+    JTDevicePanel *panel = [[JTDevicePanel alloc] initWithDevice:device actions:self];
     [devicePanels addObject:panel];
     item.view = [panel makeViewWithModel:settingsModel scroll:scroll];
     [mainTabView addTabViewItem:item];
@@ -712,7 +694,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 - (NSTableRowView *)outlineView:(NSOutlineView *)outline rowViewForItem:(id)item {
     PrefsGestureRow *row = [outline makeViewWithIdentifier:@"MappingRow" owner:self];
     if (!row) {
-        row = [[[PrefsGestureRow alloc] initWithFrame:NSZeroRect] autorelease];
+        row = [[PrefsGestureRow alloc] initWithFrame:NSZeroRect];
         row.identifier = @"MappingRow";
     }
     row.applicationRow = item[@"Gestures"] != nil;
@@ -750,7 +732,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSMenuItem *oldTarget = [popup.menu itemWithTag:PrefsTargetTag];
     if (oldTarget) [popup.menu removeItem:oldTarget];
     if (popup.numberOfItems != menu.numberOfItems)
-        popup.menu = [[menu copy] autorelease];
+        popup.menu = [menu copy];
 
     NSOutlineView *outline = [self outlineViewForDevice:(int)popup.tag];
     BOOL safari = [[[outline parentForItem:item] objectForKey:@"Application"] isEqual:@"Safari"];
@@ -789,7 +771,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSTableCellView *cell = [outline makeViewWithIdentifier:identifier owner:self];
     if (!cell) {
         Class cellClass = isName && !isApp ? GestureNameCell.class : NSTableCellView.class;
-        cell = [[[cellClass alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight)] autorelease];
+        cell = [[cellClass alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight)];
         cell.identifier = identifier;
         NSControl *control;
         if (isApp && !isName) {
@@ -805,7 +787,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
             cell.textField = label;
             control = label;
         } else if (isCommand) {
-            NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO] autorelease];
+            NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
             popup.controlSize = NSControlSizeSmall;
             popup.font = [NSFont systemFontOfSize:12];
             popup.target = self;
@@ -819,7 +801,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         control.translatesAutoresizingMaskIntoConstraints = NO;
         [control.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor].active = YES;
         if (isApp && isName) {
-            NSImageView *icon = [[[NSImageView alloc] initWithFrame:NSZeroRect] autorelease];
+            NSImageView *icon = [[NSImageView alloc] initWithFrame:NSZeroRect];
             icon.translatesAutoresizingMaskIntoConstraints = NO;
             icon.contentTintColor = NSColor.secondaryLabelColor;
             [cell addSubview:icon];
@@ -936,7 +918,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (NSString *)chooseWebsite:(NSString *)current {
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"Open Website";
     alert.informativeText = @"Enter a website address. Jitouch uses HTTPS by default.";
     NSTextField *field = [NSTextField textFieldWithString:current ?: @""];
@@ -966,7 +948,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (!item || item[@"Gestures"]) return;
 
     // Keep the row alive if a settings notification arrives during a modal panel.
-    NSArray *commands = [[[self commandsForOutlineView:outlineView] retain] autorelease];
+    NSArray *commands = [self commandsForOutlineView:outlineView];
     BOOL isCommand = [sender isKindOfClass:[NSPopUpButton class]];
     id newValue = nil;
     NSString *filePath = nil;
@@ -1013,7 +995,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (appIndex == NSNotFound || gestureIndex == NSNotFound)
         return;
 
-    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:commands];
     if (![editor update:appIndex gesture:gestureIndex value:newValue file:filePath website:website shortcut:shortcut]) return;
     NSArray *newCommands = editor.commands;
     if ([self saveEditedRows:newCommands inOutline:outlineView] && shortcut) {
@@ -1030,7 +1012,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSArray *commands = [self commandsForOutlineView:outline];
     NSUInteger index = [commands indexOfObjectIdenticalTo:app];
     if (index == NSNotFound || ![app[@"Gestures"] count]) return;
-    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:commands];
     if ([editor toggleAll:index]) [self saveEditedRows:editor.commands inOutline:outline];
 }
 
@@ -1041,7 +1023,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSMutableIndexSet *expanded = [NSMutableIndexSet indexSet];
     for (NSUInteger i = 0; i < commands.count; i++)
         if ([outlineView isItemExpanded:commands[i]]) [expanded addIndex:i];
-    NSIndexSet *selection = [[outlineView.selectedRowIndexes copy] autorelease];
+    NSIndexSet *selection = [outlineView.selectedRowIndexes copy];
     NSPoint origin = outlineView.visibleRect.origin;
     if (![self saveCommands:newCommands forKey:[self prefsKeyForDevice:[self deviceForOutlineView:outlineView]]]) return NO;
     [outlineView reloadData];
@@ -1133,7 +1115,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (appIndex == NSNotFound || (!isAppRow && gestureIndex == NSNotFound))
         return;
 
-    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:commands];
     if (![editor remove:appIndex gesture:gestureIndex] || ![self saveCommands:editor.commands forKey:prefsKey]) return;
 
     if (isAppRow) {
@@ -1178,7 +1160,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     int device = [self deviceForOutlineView:outlineView];
     NSDictionary *app = old ? [outlineView parentForItem:old] : [self targetAppForOutlineView:outlineView];
     if (!app) return;
-    NSArray *commands = [[[self commandsForOutlineView:outlineView] retain] autorelease];
+    NSArray *commands = [self commandsForOutlineView:outlineView];
     NSUInteger appIndex = [commands indexOfObjectIdenticalTo:app];
     if (appIndex == NSNotFound) return;
     NSArray *choices = [self unmappedGesturesForApp:app device:device];
@@ -1189,7 +1171,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSUInteger index = old ? [app[@"Gestures"] indexOfObjectIdenticalTo:old] : NSNotFound;
     if (old && index == NSNotFound) return;
-    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:commands];
     NSString *fixed = [GestureCatalog fixedCommandForGesture:gestureName device:device];
     BOOL wasFixed = old && [GestureCatalog fixedCommandForGesture:old[@"Gesture"] device:device] != nil;
     if (![editor insert:gestureName app:appIndex replacing:index catalog:[GestureCatalog gesturesForDevice:device]
@@ -1211,8 +1193,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)unmapped appName:(NSString *)appName editing:(BOOL)editing {
-    GesturePreviewView *preview = [[[GesturePreviewView alloc] initWithDevice:device] autorelease];
-    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    GesturePreviewView *preview = [[GesturePreviewView alloc] initWithDevice:device];
+    JTSettingsDialog *dialog = [[JTSettingsDialog alloc] init];
     NSString *title = [NSString stringWithFormat:@"%@ Mapping — %@", editing ? @"Edit" : @"Add", [self deviceNameForDevice:device]];
     NSInteger index = [dialog choose:title parent:self.window choices:unmapped application:appName editing:editing
                              preview:preview onSelection:^NSString *(NSString *name) {
@@ -1265,7 +1247,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (commands == nil)
         commands = [NSArray array];
 
-    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:commands];
     if (![editor appendApplication:name path:path ?: @""]) return;
     NSArray *newCommands = editor.commands;
     if (![self saveCommands:newCommands forKey:prefsKey]) return;
@@ -1327,7 +1309,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }];
     [candidates addObjectsFromArray:apps];
 
-    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    JTSettingsDialog *dialog = [[JTSettingsDialog alloc] init];
     NSArray *choices = [[candidates valueForKey:@"name"] arrayByAddingObject:@"Other…"];
     NSInteger index = [dialog choose:@"Add Application" parent:self.window choices:choices application:nil
                              editing:NO preview:nil onSelection:nil];
@@ -1374,7 +1356,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (outlineView == nil || prefsKey == nil || window == nil)
         return;
 
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    NSAlert *alert = [[NSAlert alloc] init];
     [alert addButtonWithTitle:@"OK"];
     [alert addButtonWithTitle:@"Cancel"];
     [alert setMessageText:@"Restore default settings?"];
@@ -1387,9 +1369,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)applyDefaultCommandsForDevice:(int)device outlineView:(NSOutlineView *)outlineView prefsKey:(NSString *)prefsKey {
-    NSArray *commands = [self commandsForOutlineView:outlineView];
-    [[commands retain] autorelease]; // keep the old tree alive across the swap (nil-safe)
-
     NSArray *defaultTree = [Settings defaultCommandsForDevice:device];
     if (defaultTree == nil)
         return; // unknown device: nothing to restore
@@ -1404,8 +1383,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Keyboard shortcut capture (C6a)
 
 - (NSDictionary *)runShortcutCapturePanelForGestureName:(NSString *)gestureName {
-    ShortcutCaptureField *field = [[[ShortcutCaptureField alloc] initWithFrame:NSMakeRect(0, 0, 350, 30)] autorelease];
-    JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
+    ShortcutCaptureField *field = [[ShortcutCaptureField alloc] initWithFrame:NSMakeRect(0, 0, 350, 30)];
+    JTSettingsDialog *dialog = [[JTSettingsDialog alloc] init];
     if (![dialog capture:gestureName parent:self.window field:field] || !field.hasCapture) return nil;
     return @{@"Command":field.stringValue, @"ModifierFlags":@(field.capturedModifierFlags), @"KeyCode":@(field.capturedKeyCode)};
 }
@@ -1453,7 +1432,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         return;
     }
 
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"Couldn’t change Launch at login";
     alert.informativeText = error.localizedDescription ?: @"Check Jitouch in System Settings → General → Login Items & Extensions.";
     [alert addButtonWithTitle:@"Open System Settings"];
@@ -1522,7 +1501,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         NSBundle *bundle = NSBundle.mainBundle;
         NSString *file = [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"];
         NSURL *url = file.length ? [bundle URLForResource:file withExtension:nil] : nil;
-        NSImage *icon = url ? [[[NSImage alloc] initWithContentsOfURL:url] autorelease] : nil;
+        NSImage *icon = url ? [[NSImage alloc] initWithContentsOfURL:url] : nil;
         if (icon)
             NSApp.applicationIconImage = icon;
     }

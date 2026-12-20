@@ -28,7 +28,7 @@ static const int magicTrackpadFamilyIDs[] = {
 #define MINFAMILYID 98
 static CFMachPortRef eventTap;
 static BOOL recreatingEventTap;
-static Gesture *me;
+static __weak Gesture *me;
 static IONotificationPortRef notifications;
 static io_iterator_t addedDevices, removedDevices;
 CursorWindow *cursorWindow;
@@ -179,7 +179,7 @@ static void multitouchDeviceAdded(void* refCon, io_iterator_t iterator) {
         IORegistryEntryGetPath(newDevice, kIOServicePlane, pathName);
         deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, pathName, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
-            deviceID = [(NSString*)deviceIDRef integerValue];
+            deviceID = [(__bridge NSString *)deviceIDRef integerValue];
 //            NSLog(@"Device's multitouch ID = %@ -> %llu", deviceIDRef, (uint64_t)deviceID);
             CFRelease(deviceIDRef);
         }
@@ -210,13 +210,13 @@ static void multitouchDeviceRemoved(void* refCon, io_iterator_t iterator) {
 
         deviceIDRef = IORegistryEntrySearchCFProperty(removedDevice, pathName, CFSTR("Family ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
-            familyID = (int)[(NSString*)deviceIDRef integerValue];
+            familyID = (int)[(__bridge NSString *)deviceIDRef integerValue];
 //            NSLog(@"Device's family ID = %@ -> %d", deviceIDRef, familyID);
             CFRelease(deviceIDRef);
         }
         deviceIDRef = IORegistryEntrySearchCFProperty(removedDevice, pathName, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
-            deviceID = [(NSString*)deviceIDRef integerValue];
+            deviceID = [(__bridge NSString *)deviceIDRef integerValue];
 //            NSLog(@"Device's multitouch ID = %@ -> %"PRIu64, deviceIDRef, (uint64_t)deviceID);
             CFRelease(deviceIDRef);
         }
@@ -584,10 +584,9 @@ static int eventTapTries = 0;
         eventTap = NULL;
     }
     stopDevices();
-    [cursorWindow release];
+    cursorWindow = nil;
     releaseCommands();
     releaseStrokeInput();
-    [super dealloc];
 }
 
 @end

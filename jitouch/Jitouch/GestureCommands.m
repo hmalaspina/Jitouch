@@ -38,8 +38,8 @@ void initializeCommands(void) {
 void releaseCommands(void) {
     CFSafeRelease(systemWideElement);
     systemWideElement = NULL;
-    [windowHistory release];
-    [keyUtil release];
+    windowHistory = nil;
+    keyUtil = nil;
 }
 
 static void doCommand(NSString *gesture, int device, unsigned generation);
@@ -93,8 +93,8 @@ static CFTypeRef getForemostApp(void) {
     CFTypeRef titleRef;
     if (AXUIElementCopyAttributeValue(focusedAppRef, kAXTitleAttribute, &titleRef) == kAXErrorSuccess) {
         if (
-            [(NSString*)titleRef isEqualToString:@"Notification Center"] ||
-            [(NSString*)titleRef isEqualToString:@"Control Center"]
+            [(__bridge NSString *)titleRef isEqualToString:@"Notification Center"] ||
+            [(__bridge NSString *)titleRef isEqualToString:@"Control Center"]
         ) {
             CFRelease(titleRef);
             CFRelease(focusedAppRef);
@@ -448,7 +448,7 @@ BOOL confirmAppleScript(NSString *path) {
     static BOOL prompting;
     if (prompting || NSApp.modalWindow) return NO;
     prompting = YES;
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"Run AppleScript?";
     alert.informativeText = [NSString stringWithFormat:
         @"This script can control apps and change files. Only run it if you trust it.\n\n%@", path];
@@ -474,7 +474,7 @@ static void openGestureTarget(NSString *path, unsigned generation) {
         }
     }
     if (!opened) {
-        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+        NSAlert *alert = [[NSAlert alloc] init];
         alert.messageText = [NSString stringWithFormat:@"Can't open \"%@\"", path];
         NSWindow *window = NSApp.mainWindow;
         if (window && !window.attachedSheet)
@@ -548,22 +548,24 @@ static void doCommand(NSString *gesture, int device, unsigned generation) {
             }
             case JTActionKindDock: CoreDockSendNotification(action.text); break;
             case JTActionKindMedia: [keyUtil simulateSpecialKey:action.code]; break;
-            case JTActionKindCloseFinderWindows:
+            case JTActionKindCloseFinderWindows: {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!enAll || generation != inputState.gestureGeneration) return;
                     NSAppleScript *script = [[NSAppleScript alloc] initWithSource:@"tell application \"Finder\" to close every window"];
                     [script executeAndReturnError:NULL];
-                    [script release];
                 });
                 break;
-            case JTActionKindLaunch:
+            }
+            case JTActionKindLaunch: {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (enAll && generation == inputState.gestureGeneration) [JTApplicationLauncher launch:action.text];
                 });
                 break;
-            case JTActionKindFile:
+            }
+            case JTActionKindFile: {
                 dispatch_async(dispatch_get_main_queue(), ^{ openGestureTarget(action.text, generation); });
                 break;
+            }
             case JTActionKindWebsite: {
                 NSURL *url = [Settings websiteURL:action.text];
                 if (url) dispatch_async(dispatch_get_main_queue(), ^{

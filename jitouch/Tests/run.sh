@@ -5,14 +5,14 @@ cd "$(dirname "$0")/../Jitouch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 domain="com.jitouch.tests.$(uuidgen)"
-flags=(-O0 -DJITOUCH_TESTS=1)
+flags=(-O0 -fobjc-arc -DJITOUCH_TESTS=1)
 swift_flags=(-Onone)
 if [[ ${1:-} == --sanitize ]]; then
   swift_flags+=(-g -sanitize=address)
   flags+=(-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 fi
 swiftc -swift-version 6 -parse-as-library -whole-module-optimization "${swift_flags[@]}" \
-  -import-objc-header JitouchBridge.h -module-name Jitouch -emit-objc-header-path "$work/Jitouch-Swift.h" \
+  -pch-output-dir "$work" -import-objc-header JitouchBridge.h -module-name Jitouch -emit-objc-header-path "$work/Jitouch-Swift.h" \
   -emit-object ./*.swift -o "$work/Jitouch.o"
 clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   -DJITOUCH_PREFERENCES_DOMAIN="\"$domain\"" \
