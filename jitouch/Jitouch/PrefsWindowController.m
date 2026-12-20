@@ -676,12 +676,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 // All sliders share a track width and fixed space for both captions.
-- (NSSlider *)addSliderRowToCard:(NSView *)card title:(NSString *)title minCaption:(NSString *)minCaption maxCaption:(NSString *)maxCaption rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH min:(float)min max:(float)max tickMarks:(int)ticks tickValuesOnly:(BOOL)tickValuesOnly {
+- (NSSlider *)addSliderRowToCard:(NSView *)card title:(NSString *)title sliderX:(CGFloat)left minCaption:(NSString *)minCaption maxCaption:(NSString *)maxCaption rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH min:(float)min max:(float)max tickMarks:(int)ticks tickValuesOnly:(BOOL)tickValuesOnly {
     [self addRowLabel:title toCard:card rowIndex:index cardHeight:cardH];
     CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
     CGFloat cardW = [card bounds].size.width;
     CGFloat rightReserve = kRowInset + (maxCaption != nil ? kEndCaptionWidth + kCaptionGap : 0.0f);
-    NSSlider *slider = PrefsSlider(NSMakeRect(kSliderLeftX, centerY - kSliderHeight / 2.0, cardW - kSliderLeftX - rightReserve, kSliderHeight),
+    NSSlider *slider = PrefsSlider(NSMakeRect(left, centerY - kSliderHeight / 2.0, cardW - left - rightReserve, kSliderHeight),
                                    min, max, ticks, self, @selector(change:));
     [slider setControlSize:NSControlSizeSmall];
     [slider setAllowsTickMarkValuesOnly:tickValuesOnly];
@@ -694,7 +694,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         // Glued LEFT (overrides the factory default): its position is fixed
         // from the left like the slider's left edge, so it stays adjacent to
         // the slider when the card grows.
-        NSTextField *cap = PrefsCaptionLabel(minCaption, NSMakeRect(kSliderLeftX - kCaptionGap - w, centerY - 7, w, 14), NSTextAlignmentRight);
+        NSTextField *cap = PrefsCaptionLabel(minCaption, NSMakeRect(left - kCaptionGap - w, centerY - 7, w, 14), NSTextAlignmentRight);
         [cap setAutoresizingMask:NSViewMaxXMargin];
         [card addSubview:cap];
     }
@@ -823,9 +823,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSView *cardTracking = PrefsCardView(NSMakeRect(0, colH - top - cardPairH, colW, cardPairH));
     [column addSubview:cardTracking];
     // The slider stores 0.5 - clickSpeed, so faster taps are on the right.
-    sdClickSpeed = [self addSliderRowToCard:cardTracking title:@"Click speed" minCaption:@"Slow" maxCaption:@"Fast" rowIndex:0 cardHeight:cardPairH min:kClickSpeedSliderMin max:kClickSpeedSliderMax tickMarks:11 tickValuesOnly:YES];
+    sdClickSpeed = [self addSliderRowToCard:cardTracking title:@"Click speed" sliderX:kSliderLeftX minCaption:@"Slow" maxCaption:@"Fast" rowIndex:0 cardHeight:cardPairH min:kClickSpeedSliderMin max:kClickSpeedSliderMax tickMarks:11 tickValuesOnly:YES];
     // A higher contact size threshold requires a larger touch.
-    sdSensitivity = [self addSliderRowToCard:cardTracking title:@"Sensitivity" minCaption:@"High" maxCaption:@"Low" rowIndex:1 cardHeight:cardPairH min:kSensitivitySliderMin max:kSensitivitySliderMax tickMarks:10 tickValuesOnly:YES];
+    sdSensitivity = [self addSliderRowToCard:cardTracking title:@"Sensitivity" sliderX:kSliderLeftX minCaption:@"High" maxCaption:@"Low" rowIndex:1 cardHeight:cardPairH min:kSensitivitySliderMin max:kSensitivitySliderMax tickMarks:10 tickValuesOnly:YES];
     top += cardPairH + kSectionGap;
 
     // --- Section "Recognition" ---
@@ -835,7 +835,64 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [column addSubview:cardRecognition];
     swCharRegTP = [self addSwitchRowToCard:cardRecognition title:@"Recognize characters on trackpad" rowIndex:0 cardHeight:cardPairH];
     // Finger spacing is charRegIndexRingDistance, used directly: right = wider.
-    sdFingerSpacing = [self addSliderRowToCard:cardRecognition title:@"Finger spacing" minCaption:@"Narrow" maxCaption:@"Wide" rowIndex:1 cardHeight:cardPairH min:kFingerSpacingSliderMin max:kFingerSpacingSliderMax tickMarks:0 tickValuesOnly:NO];
+    sdFingerSpacing = [self addSliderRowToCard:cardRecognition title:@"Finger spacing" sliderX:242 minCaption:@"Narrow" maxCaption:@"Wide" rowIndex:1 cardHeight:cardPairH min:kFingerSpacingSliderMin max:kFingerSpacingSliderMax tickMarks:0 tickValuesOnly:NO];
+    NSButton *calibrate = [NSButton buttonWithTitle:@"Calibrate…" target:self action:@selector(calibrateSpacing:)];
+    calibrate.controlSize = NSControlSizeSmall;
+    [calibrate sizeToFit];
+    [calibrate setFrameOrigin:NSMakePoint(108, round(NSMidY(sdFingerSpacing.frame) - NSHeight(calibrate.frame)/2))];
+    [cardRecognition addSubview:calibrate];
+}
+
+#pragma mark - Finger spacing calibration
+
+- (void)calibrateSpacing:(id)sender {
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    alert.messageText = @"Calibrate finger spacing";
+    alert.informativeText = @"Tap the trackpad with both fingers together, lifting them between taps. Keep using the same trackpad.";
+    NSButton *apply = [alert addButtonWithTitle:@"Apply"];
+    [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+    [alert addButtonWithTitle:@"Start Over"];
+    NSTextField *guide = [NSTextField wrappingLabelWithString:@""];
+    guide.frame = NSMakeRect(0, 0, 320, 52);
+    guide.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    alert.accessoryView = guide;
+
+    NSModalResponse response;
+    do {
+        apply.enabled = NO;
+        __block float threshold = 0;
+        __block int previousCount = -1;
+        JTBeginFingerSpacingCalibration();
+        NSTimer *timer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *tick) {
+            JTFingerSpacingProgress sample = JTFingerSpacingSnapshot();
+            if (previousCount == sample.count) return;
+            previousCount = sample.count;
+            if (sample.count < 2 * JTFingerSpacingTaps) {
+                BOOL first = sample.count < JTFingerSpacingTaps;
+                guide.stringValue = [NSString stringWithFormat:@"Step %d of 2 — Index and %@ fingers\n%d of %d taps",
+                    first ? 1 : 2, first ? @"middle" : @"ring", sample.count % JTFingerSpacingTaps, JTFingerSpacingTaps];
+            } else {
+                float value = (sample.widestMiddle + sample.narrowestRing) / 2;
+                if (sample.widestMiddle >= sample.narrowestRing ||
+                    value < kFingerSpacingSliderMin || value > kFingerSpacingSliderMax) {
+                    guide.stringValue = @"The two finger spacings were too similar or out of range. Start over and spread your index and ring fingers farther apart.";
+                    return;
+                }
+                threshold = value;
+                guide.stringValue = [NSString stringWithFormat:@"Calibration complete.\nRecommended spacing: %.1f%% of trackpad width.", value * 100];
+                apply.enabled = YES;
+            }
+        }];
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
+        [timer fire];
+        response = [alert runModal];
+        [timer invalidate];
+        JTEndFingerSpacingCalibration();
+        if (response == NSAlertFirstButtonReturn && threshold > 0) {
+            sdFingerSpacing.floatValue = threshold;
+            [self change:sdFingerSpacing];
+        }
+    } while (response == NSAlertThirdButtonReturn);
 }
 
 #pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
@@ -1084,6 +1141,18 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 // The target belongs to this row only. Remove it before reusing a popup.
 - (void)configureCommandPopup:(NSPopUpButton *)popup menu:(NSMenu *)menu mapping:(NSDictionary *)item {
+    NSString *fixed = [GestureCatalog fixedCommandForGesture:item[@"Gesture"] device:(int)popup.tag];
+    if (fixed) {
+        // Leave older, unassigned rows untouched until the user picks the command.
+        [popup removeAllItems];
+        [popup addItemWithTitle:fixed];
+        if (![item[@"Command"] isEqual:fixed]) {
+            [popup addItemWithTitle:item[@"Command"] ?: @"-"];
+            [popup selectItemAtIndex:1];
+        }
+        popup.toolTip = popup.titleOfSelectedItem;
+        return;
+    }
     NSMenuItem *oldTarget = [popup.menu itemWithTag:PrefsFileTargetTag];
     if (oldTarget) [popup.menu removeItem:oldTarget];
     if (popup.numberOfItems != menu.numberOfItems)
@@ -1544,12 +1613,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (appIndex == NSNotFound)
         return;
 
-    // New gesture dict: same keys as the prefpane's action branch
-    // (TrackpadTab.m commitCommandSheet:). The command stays "-" until the
-    // user picks one with the Command popup.
+    NSString *initialCommand = [GestureCatalog fixedCommandForGesture:gestureName device:device] ?: @"-";
     NSMutableDictionary *newGesture = [NSMutableDictionary dictionaryWithObjectsAndKeys:
                                        gestureName, @"Gesture",
-                                       @"-", @"Command",
+                                       initialCommand, @"Command",
                                        [NSNumber numberWithBool:YES], @"IsAction",
                                        [NSNumber numberWithUnsignedInteger:0], @"ModifierFlags",
                                        [NSNumber numberWithUnsignedShort:0], @"KeyCode",

@@ -22,6 +22,9 @@
 // Matches the prefpane's allGestures arrays exactly, same order.
 + (NSArray<NSString *> *)gesturesForDevice:(int)device;
 
+// These gestures are handled directly by the engine, outside normal action dispatch.
++ (NSString *)fixedCommandForGesture:(NSString *)gesture device:(int)device;
+
 // Builtin command names for a device, for use in a popup menu.
 // Matches the prefpane's builtinCommands arrays exactly, same order,
 // including "---" separators. Dynamic entries added by the prefpane

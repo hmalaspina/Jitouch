@@ -10,6 +10,15 @@
 
 @implementation GestureCatalog
 
++ (NSString *)fixedCommandForGesture:(NSString *)gesture device:(int)device {
+    if ((device == TRACKPAD && [gesture isEqual:@"One-Fix One-Slide"]) ||
+        (device == MAGICMOUSE && [gesture isEqual:@"V-Shape"]))
+        return @"Move / Resize";
+    if (device == TRACKPAD && ([gesture isEqual:@"Left-Side Scroll"] || [gesture isEqual:@"Right-Side Scroll"]))
+        return @"Auto Scroll";
+    return nil;
+}
+
 + (NSArray<NSString *> *)gesturesForDevice:(int)device {
     switch (device) {
         case TRACKPAD:

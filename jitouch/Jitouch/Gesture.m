@@ -2059,17 +2059,83 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
 }
 
 
+// The device callback and the preferences panel share this lock. No UI work
+// or settings writes occur on the multitouch thread.
+static os_unfair_lock trackpadLock = OS_UNFAIR_LOCK_INIT;
+static struct {
+    BOOL active;
+    MTDeviceRef device;
+    BOOL invalidTap;
+    float pendingDistance;
+    JTFingerSpacingProgress progress;
+} spacingSession;
+
+void JTBeginFingerSpacingCalibration(void) {
+    os_unfair_lock_lock(&trackpadLock);
+    turnOffTrackpad();
+    spacingSession = (typeof(spacingSession)){ .active = YES, .progress.narrowestRing = 1 };
+    os_unfair_lock_unlock(&trackpadLock);
+}
+
+JTFingerSpacingProgress JTFingerSpacingSnapshot(void) {
+    os_unfair_lock_lock(&trackpadLock);
+    JTFingerSpacingProgress result = spacingSession.progress;
+    os_unfair_lock_unlock(&trackpadLock);
+    return result;
+}
+
+void JTEndFingerSpacingCalibration(void) {
+    os_unfair_lock_lock(&trackpadLock);
+    spacingSession = (typeof(spacingSession)){0};
+    os_unfair_lock_unlock(&trackpadLock);
+}
+
+static void sampleFingerSpacing(MTDeviceRef device, const Finger *data, int count) {
+    JTFingerSpacingProgress *progress = &spacingSession.progress;
+    if (progress->count >= 2 * JTFingerSpacingTaps ||
+        (spacingSession.device && spacingSession.device != device)) return;
+
+    int touches = 0;
+    float x[2];
+    for (int i = 0; i < count; i++) {
+        if (data[i].state != MTTouchStateMakeTouch && data[i].state != MTTouchStateTouching) continue;
+        if (touches < 2) x[touches] = data[i].px;
+        touches++;
+    }
+    if (touches > 2) {
+        spacingSession.invalidTap = YES;
+    } else if (touches == 2 && !spacingSession.pendingDistance) {
+        float distance = fabsf(x[0] - x[1]);
+        if (distance > 0 && distance < 1) {
+            spacingSession.device = device;
+            spacingSession.pendingDistance = distance;
+        }
+    } else if (!touches) {
+        // Wait for both fingers to lift, even if they arrive or leave separately.
+        float distance = spacingSession.pendingDistance;
+        if (distance > 0 && !spacingSession.invalidTap) {
+            if (progress->count < JTFingerSpacingTaps)
+                progress->widestMiddle = fmaxf(progress->widestMiddle, distance);
+            else
+                progress->narrowestRing = fminf(progress->narrowestRing, distance);
+            progress->count++;
+        }
+        spacingSession.pendingDistance = 0;
+        spacingSession.invalidTap = NO;
+    }
+}
+
 static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame);
 static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
-    if (!enAll || !enTPAll || nFingers < 0 || (nFingers && !data)) return 0;
-    // Multiple devices of one family share the recognizer state machines.
-    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    if (nFingers < 0 || (nFingers && !data)) return 0;
     @autoreleasepool {
-        os_unfair_lock_lock(&lock);
+        os_unfair_lock_lock(&trackpadLock);
         int result = 0;
-        if (enAll && enTPAll)
+        if (spacingSession.active)
+            sampleFingerSpacing(device, data, nFingers);
+        else if (enAll && enTPAll)
             result = trackpadCallbackImpl(device, data, nFingers, timestamp, frame);
-        os_unfair_lock_unlock(&lock);
+        os_unfair_lock_unlock(&trackpadLock);
         return result;
     }
 }

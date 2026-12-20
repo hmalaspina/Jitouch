@@ -16,3 +16,15 @@
 @end
 
 void turnOffGestures(void);
+
+// Snapshot shared with the preferences panel. Only complete taps count.
+enum { JTFingerSpacingTaps = 10 };
+typedef struct {
+    int count;
+    float widestMiddle;
+    float narrowestRing;
+} JTFingerSpacingProgress;
+
+void JTBeginFingerSpacingCalibration(void);
+JTFingerSpacingProgress JTFingerSpacingSnapshot(void);
+void JTEndFingerSpacingCalibration(void);

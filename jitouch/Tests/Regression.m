@@ -257,6 +257,86 @@ static void selectCommand(NSOutlineView *outline, NSString *title) {
     assert([popup sendAction:popup.action to:popup.target]);
 }
 
+@interface TestMappingPreferences : PrefsWindowController
+@property (copy) NSString *gesture;
+@end
+@implementation TestMappingPreferences
+- (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)names appName:(NSString *)app {
+    assert([names containsObject:self.gesture]);
+    return self.gesture;
+}
+- (void)dealloc {
+    [_gesture release];
+    [super dealloc];
+}
+@end
+
+static void testFixedCommands(void) {
+    TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
+    [controller loadWindow];
+    for (NSString *name in @[@"One-Fix One-Slide", @"V-Shape", @"Left-Side Scroll", @"Right-Side Scroll"]) {
+        BOOL mouse = [name isEqual:@"V-Shape"];
+        NSString *key = mouse ? @"MagicMouseCommands" : @"TrackpadCommands";
+        NSString *command = [name hasSuffix:@"Scroll"] ? @"Auto Scroll" : @"Move / Resize";
+        [Settings setKey:key with:@[@{@"Application":@"All Applications", @"Gestures":@[]}]];
+        [Settings loadSettings2:settings];
+        [[controller valueForKey:@"mainTabView"] selectTabViewItemAtIndex:mouse ? 2 : 1];
+        [controller refreshFromSettingsIncludingMappings:YES];
+        NSOutlineView *outline = [controller valueForKey:mouse ? @"magicMouseOutlineView" : @"trackpadOutlineView"];
+        [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        controller.gesture = name;
+        NSButton *add = [controller valueForKey:mouse ? @"magicMouseAddButton" : @"trackpadAddButton"];
+        assert([add sendAction:add.action to:add.target]);
+        assert([commandPopup(outline).titleOfSelectedItem isEqual:command]);
+        assert(commandPopup(outline).numberOfItems == 1);
+        [Settings loadSettings];
+        NSDictionary *entry = [Settings mappingForDevice:mouse ? MAGICMOUSE : TRACKPAD application:nil gesture:name includeUnassigned:NO];
+        assert([entry[@"Command"] isEqual:command]);
+    }
+    [controller.window close];
+    puts("PASS fixed gesture commands: add, display and reload");
+}
+
+@interface PrefsWindowController (SpacingTests)
+- (void)calibrateSpacing:(id)sender;
+@end
+
+static void spacingTap(float distance) {
+    Finger pair[2] = {0};
+    pair[0].state = pair[1].state = MTTouchStateTouching;
+    pair[0].px = 0.1;
+    pair[1].px = 0.1 + distance;
+    trackpadCallback(NULL, pair, 2, 0, 0);
+    trackpadCallback(NULL, pair, 2, 0, 1);
+    trackpadCallback(NULL, pair, 1, 0, 2);
+    trackpadCallback(NULL, NULL, 0, 0, 3);
+}
+
+static void testCalibration(void) {
+    PrefsWindowController *controller = [PrefsWindowController sharedController];
+    float original = charRegIndexRingDistance;
+    JTBeginFingerSpacingCalibration();
+    spacingTap(0.25);
+    assert(JTFingerSpacingSnapshot().count == 1);
+    JTEndFingerSpacingCalibration();
+    assert(charRegIndexRingDistance == original);
+    [NSRunLoop.mainRunLoop performInModes:@[NSModalPanelRunLoopMode] block:^{
+        for (int i = 0; i < JTFingerSpacingTaps; i++) spacingTap(i == 2 ? 0.24 : 0.21);
+        for (int i = 0; i < JTFingerSpacingTaps; i++) spacingTap(i == 3 ? 0.46 : 0.49);
+        assert(JTFingerSpacingSnapshot().count == 2 * JTFingerSpacingTaps);
+        assert(charRegIndexRingDistance == original);
+        NSTimer *done = [NSTimer timerWithTimeInterval:0.2 repeats:NO block:^(NSTimer *timer) {
+            [NSApp stopModalWithCode:NSAlertFirstButtonReturn];
+        }];
+        [NSRunLoop.mainRunLoop addTimer:done forMode:NSModalPanelRunLoopMode];
+    }];
+    [controller calibrateSpacing:nil];
+    assert(fabs(charRegIndexRingDistance - 0.35) < 0.001 && !spacingSession.active);
+    [Settings loadSettings];
+    assert(fabs(charRegIndexRingDistance - 0.35) < 0.001);
+    puts("PASS calibration: distinct taps, progress, midpoint and persistence");
+}
+
 static void testOpenFile(void) {
     TestFilePreferences *controller = [[[TestFilePreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
@@ -420,6 +500,8 @@ int main(void) {
         testAccessibilityHelp();
         testGesturePreviews();
         testOpenFile();
+        testFixedCommands();
+        testCalibration();
         testConcurrentMappings();
         testWindows();
         testFrames();
