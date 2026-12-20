@@ -3,15 +3,18 @@
 ## Objectif
 Porter Jitouch sur macOS 27.3 et remplacer le `.prefPane` déprécié par une **fenêtre de préférences dans Jitouch.app**, ouverte via le menu de l'icône menu bar → « Open Preferences… ».
 
-## État : build vert, cœur validé, fenêtre de prefs fonctionnelle
+## État : build vert, cœur validé, fenêtre de prefs fonctionnelle, C4 terminé
 Commits (branche `main`, du plus ancien au plus récent) :
 - `3032e13` — Phase 0+1+2 : correctifs de build (deployment target 27.0, signature ad-hoc locale), correctif simulation clavier (`CGPostKeyboardEvent` → `CGEventCreateKeyboardEvent` + flags), `kIOMainPortDefault`, `@autoreleasepool`, `NSControlStateValueOn`, icône menu bar (`button.image`), `launchctl bootstrap/bootout`, suppression `LSSharedFileList`, `NSAppleEventsUsageDescription`.
 - `a4766e3` — Phase A : `PrefsWindowController` (fenêtre programmatique, onglet « General » : enable, show icon, click speed, sensitivity, character recognition, finger spacing, log level).
 - `2227bee` — C1+C2 : `GestureCatalog` (listes gestes/commandes par device copiées du prefpane) + arbre de config en lecture seule dans 3 onglets device (Trackpad / Magic Mouse / Recognition), fenêtre 780px redimensionnable, apps dépliées par défaut.
 - `98a9237` — C3 : colonnes Command (popup) + Enable (checkbox) éditables sur les lignes geste, application à chaud via `loadSettings2:` (mémoire), persistance via `setKey:`.
 - `4c37a5a` — mise en page : fenêtre 780×520 redimensionnable, contenu de l'onglet Général centré.
+- `c3d116a` — fix crash : `activateWindowAtPosition` (Gesture.m) ignore désormais les éléments AX de **notre propre pid**. Un geste dont la commande lève la fenêtre sous la souris (Full Screen, Close, Quit, Hide, Minimize, Zoom…) plantait (EXC_BREAKPOINT) quand la fenêtre sous la souris était la fenêtre de prefs in-app : l'action AX est traitée en synchrone dans le process → AppKit (`makeKeyAndOrderFront:`) sur le thread d'arrière-plan de `dispatchCommand`.
+- `68c3125` — C4a : bouton « − » dans une barre en bas de chaque onglet device ; supprime le mapping de la ligne geste sélectionnée (ligne app parente conservée, suppression d'apps = C5). Activé ssi la sélection de SON onglet est une ligne geste.
+- `005dc16` — C4b : bouton « + » (à gauche du « − ») ; panel modal unique avec UN popup des gestes non mappés (ordre `allGestures`) ; insertion triée selon `allGestures` (algorithme prefpane) ; nouvelle ligne avec Command « - » à éditer via le popup C3 ; Return=Add, Esc/Cmd-W=Cancel.
 
-Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes, reco de caractères, simulation clavier, édition des mappings).
+Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes, reco de caractères, simulation clavier, édition des mappings, ajout/suppression de mappings C4).
 
 ## Architecture
 - Cible app : `jitouch/Jitouch/Jitouch.xcodeproj` (MRC, non-ARC). Cible prefpane : `prefpane/` (buildée mais NON installée ; en cours de remplacement).
@@ -26,6 +29,7 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 - `initWithWindow:nil` n'appelle **pas** `loadWindow` automatiquement → forcer `if ([self window]==nil) { [self loadWindow]; }` dans `showWindow:`.
 - Device multitouch : family ID **111** (0x6f), géré par le fallback `>=98` (liste en dur obsolète).
 - Projet **MRC** : préférer une petite fuite à un over-release pour les singletons long-lived.
+- **Ne jamais lever nos propres fenêtres depuis le thread de commande** : `activateWindowAtPosition` (Gesture.m) ignore les éléments AX dont le pid est le nôtre (fix `c3d116a`). Sans ce garde-fou, un geste exécuté avec la fenêtre de prefs sous la souris déclenche un AX-raise traité en synchrone dans le process → AppKit sur thread secondaire → crash EXC_BREAKPOINT (macOS 27).
 - Ne pas utiliser `sed` pour supprimer du code (logs multi-lignes → corruption). Déléguer les suppressions soignées.
 
 ## Build & test
@@ -34,7 +38,7 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 - Le build du prefpane requiert `prefpane/Jitouch.app` présent (gitignored).
 
 ## Reste à faire (roadmap Option C)
-- **C4** : ajout/suppression de mappings gesture→commande (insertion triée selon `allGestures`).
+- ~~**C4** : ajout/suppression de mappings gesture→commande~~ **fait** (C4a `68c3125` + C4b `005dc16`, validés au runtime).
 - **C5** : règles par application (ajout d'apps spécifiques, édition par app, fallback).
 - **C6** : cas spéciaux — panels/sheets d'édition, capture de raccourci clavier (`IsAction=NO` → `ModifierFlags`+`KeyCode`), « Open File… »/« Open Website… » (`OpenFilePath`/`OpenURL`), gestes à commande imposée (Move/Resize, Auto Scroll), `GesturePreviewView`.
 - Annexes : ajouter le family ID 111 à la liste en dur ; migration ARC (chantier lourd) ; test runtime du `launchctl` (nécessite un LaunchAgent configuré).
