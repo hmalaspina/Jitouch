@@ -13,6 +13,7 @@
 #import "PrefsWindowController.h"
 #import "Settings.h"
 #import "GestureCatalog.h"
+#import "../../prefpane/GesturePreviewView.h"
 #import "Gesture.h"
 #import "JitouchAppDelegate.h"
 #import "KeyUtility.h" // C6a: codeToChar: fallback for the shortcut display string
@@ -337,6 +338,103 @@
 - (void)drawRect:(NSRect)dirtyRect {
     [[NSColor.labelColor colorWithAlphaComponent:0.05] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:kCardCornerRadius yRadius:kCardCornerRadius] fill];
+}
+@end
+
+// Apply Jitouch preferences to the shared preview without linking the old settings model.
+@interface PrefsGesturePreview : GesturePreviewView
+@property (nonatomic, assign) NSTextField *fallbackLabel; // owned by the Add Mapping panel
+- (void)showGesture:(NSString *)name device:(int)device;
+- (void)selectionChanged:(NSPopUpButton *)popup;
+@end
+
+@implementation PrefsGesturePreview
+- (void)showGesture:(NSString *)name device:(int)deviceID {
+    self.handed = deviceID == MAGICMOUSE ? enMMHanded : deviceID == TRACKPAD ? enHanded : 0;
+    if (deviceID == CHARRECOGNITION) {
+        // The two-finger recognizer requires spacing above the preference and below 0.65.
+        self.drawingSpacing = enOneDrawing && !enTwoDrawing ? 0 : fmin(0.625, fmax(0.2, charRegIndexRingDistance + 0.05));
+    }
+    // Imported preferences can contain names outside the preview's selector vocabulary.
+    if (!name || ![[GestureCatalog gesturesForDevice:deviceID] containsObject:name])
+        name = nil;
+    [self create:name forDevice:deviceID];
+    self.hidden = !self.hasAnimation;
+    self.fallbackLabel.hidden = self.hasAnimation;
+    if (self.hasAnimation)
+        [self startTimer];
+    else
+        [self stopTimer];
+}
+
+- (void)selectionChanged:(NSPopUpButton *)popup {
+    [self showGesture:popup.titleOfSelectedItem device:(int)popup.tag];
+}
+@end
+
+@interface GestureNameCell : NSTableCellView {
+    NSPopover *previewPopover;
+}
+@end
+
+@implementation GestureNameCell
+- (id)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+        NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil];
+        [self addTrackingArea:area];
+        [area release];
+    }
+    return self;
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResignedKey:)
+                                               name:NSWindowDidResignKeyNotification object:self.window];
+    [self performSelector:@selector(showPreview) withObject:nil afterDelay:0.2];
+}
+
+- (void)showPreview {
+    if (previewPopover || !self.window.visible || NSIsEmptyRect(self.visibleRect)) return;
+    int device = (int)self.textField.tag;
+    PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
+    [preview showGesture:self.textField.stringValue device:device];
+    if (!preview.hasAnimation) return;
+
+    NSViewController *controller = [[[NSViewController alloc] init] autorelease];
+    controller.view = preview;
+    previewPopover = [[NSPopover alloc] init];
+    previewPopover.animates = NO;
+    previewPopover.contentViewController = controller;
+    [previewPopover showRelativeToRect:self.visibleRect ofView:self preferredEdge:NSMinXEdge];
+}
+
+- (void)hidePreview {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:self.window];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showPreview) object:nil];
+    [(GesturePreviewView *)previewPopover.contentViewController.view stopTimer];
+    [previewPopover close];
+    [previewPopover release];
+    previewPopover = nil;
+}
+
+- (void)windowResignedKey:(NSNotification *)notification {
+    [self hidePreview];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    [self hidePreview];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    [self hidePreview];
+    [super viewWillMoveToWindow:window];
+}
+
+- (void)prepareForReuse {
+    [self hidePreview];
+    [super prepareForReuse];
 }
 @end
 
@@ -929,7 +1027,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSString *identifier = isApp ? (isName ? @"AppName" : @"ActiveCount") : column.identifier;
     NSTableCellView *cell = [outline makeViewWithIdentifier:identifier owner:self];
     if (!cell) {
-        cell = [[[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight)] autorelease];
+        Class cellClass = isName && !isApp ? GestureNameCell.class : NSTableCellView.class;
+        cell = [[[cellClass alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight)] autorelease];
         cell.identifier = identifier;
         NSControl *control;
         if (isName || isApp) {
@@ -983,7 +1082,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSString *gesture = item[@"Gesture"];
     if (isName) {
         cell.textField.stringValue = (isApp ? item[@"Application"] : gesture) ?: @"";
-        cell.toolTip = cell.textField.stringValue;
+        cell.toolTip = isApp ? cell.textField.stringValue : nil;
         cell.textField.textColor = (isApp || [item[@"Enable"] boolValue]) ? NSColor.labelColor : NSColor.secondaryLabelColor;
         if (isApp) {
             NSString *path = item[@"Path"];
@@ -1413,7 +1512,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // buttons, centered on the preferences window. Returns the chosen gesture
 // name (autoreleased), or nil when the user cancels.
 - (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)unmapped appName:(NSString *)appName {
-    addPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150)
+    PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
+    CGFloat previewHeight = NSHeight(preview.frame);
+    addPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150 + previewHeight)
                                           styleMask:NSWindowStyleMaskTitled
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
@@ -1423,16 +1524,29 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSView *content = [addPanel contentView];
 
-    NSTextField *appLabel = PrefsLabel([NSString stringWithFormat:@"Application: %@", appName], NSMakeRect(20, 114, 340, 18));
+    NSTextField *appLabel = PrefsLabel([NSString stringWithFormat:@"Application: %@", appName], NSMakeRect(20, 114 + previewHeight, 340, 18));
     [appLabel setAlignment:NSTextAlignmentLeft];
     [appLabel setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
     [content addSubview:appLabel];
 
-    [content addSubview:PrefsLabel(@"Gesture:", NSMakeRect(20, 82, 70, 22))];
+    [content addSubview:PrefsLabel(@"Gesture:", NSMakeRect(20, 82 + previewHeight, 70, 22))];
 
-    addGesturePopup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 80, 262, 26) pullsDown:NO] autorelease];
+    addGesturePopup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 80 + previewHeight, 262, 26) pullsDown:NO] autorelease];
     [addGesturePopup addItemsWithTitles:unmapped]; // first item selected by default
     [content addSubview:addGesturePopup];
+
+    [preview setFrameOrigin:NSMakePoint((NSWidth(content.bounds) - NSWidth(preview.frame)) / 2, 60)];
+    [content addSubview:preview];
+    NSTextField *fallback = PrefsLabel(@"Applies to any gesture without a mapping.",
+                                       NSMakeRect(20, NSMidY(preview.frame) - 10, 340, 20));
+    fallback.alignment = NSTextAlignmentCenter;
+    fallback.textColor = NSColor.secondaryLabelColor;
+    [content addSubview:fallback];
+    preview.fallbackLabel = fallback;
+    addGesturePopup.tag = device;
+    addGesturePopup.target = preview;
+    addGesturePopup.action = @selector(selectionChanged:);
+    [preview selectionChanged:addGesturePopup];
 
     NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
     [cancelButton setTitle:@"Cancel"];
@@ -1463,6 +1577,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     [addPanel makeKeyAndOrderFront:nil];
     NSInteger response = [NSApp runModalForWindow:addPanel];
+    [preview stopTimer];
 
     // Copy the chosen title out: the popup dies with the panel below.
     NSString *chosen = nil;

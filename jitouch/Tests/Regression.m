@@ -1,6 +1,7 @@
 #import "Settings.h"
 #import "GestureCatalog.h"
 #import "GestureView.h"
+#import "../../prefpane/GesturePreviewView.h"
 #import "PrefsWindowController.h"
 // Include the implementation to exercise the private callbacks without a live tap.
 #import "Gesture.m"
@@ -83,6 +84,61 @@ static void testMenuSync(void) {
     @autoreleasepool { [controller.window close]; }
     assert(controller.window.contentView && [controller valueForKey:@"swAll"] == toggle);
     puts("PASS preferences controls synchronize with the menu and survive closing");
+}
+
+@interface PrefsWindowController (PreviewTests)
+- (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)names appName:(NSString *)app;
+@end
+
+static NSEvent *hoverEvent(NSEventType type, NSView *view) {
+    return [NSEvent enterExitEventWithType:type location:NSZeroPoint modifierFlags:0
+                                 timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:view.window.windowNumber context:nil
+                               eventNumber:0 trackingNumber:0 userData:NULL];
+}
+
+static void testGesturePreviews(void) {
+    PrefsWindowController *controller = [PrefsWindowController sharedController];
+    for (int device = TRACKPAD; device <= CHARRECOGNITION; device++) {
+        NSArray *names = [GestureCatalog gesturesForDevice:device];
+        [NSRunLoop.mainRunLoop performInModes:@[NSModalPanelRunLoopMode] block:^{
+            NSPopUpButton *popup = [controller valueForKey:@"addGesturePopup"];
+            GesturePreviewView *preview = popup.target;
+            assert([preview isKindOfClass:GesturePreviewView.class]);
+            assert([preview.ges isEqual:names.firstObject] && preview.hasAnimation);
+            for (NSString *name in names) {
+                [popup selectItemWithTitle:name];
+                assert([popup sendAction:popup.action to:preview]);
+                BOOL animates = ![name isEqual:@"All Unassigned Gestures"];
+                assert([preview.ges isEqual:name] && preview.hasAnimation == animates);
+                assert(preview.hidden == !animates);
+                if (animates) {
+                    NSBitmapImageRep *image = [preview bitmapImageRepForCachingDisplayInRect:preview.bounds];
+                    [preview cacheDisplayInRect:preview.bounds toBitmapImageRep:image];
+                }
+            }
+            [NSApp stopModalWithCode:NSModalResponseCancel];
+        }];
+        assert(![controller runAddMappingPanelForDevice:device unmappedGestures:names appName:@"Test"]);
+    }
+    [[controller valueForKey:@"mainTabView"] selectTabViewItemAtIndex:2];
+    [controller refreshFromSettingsIncludingMappings:YES];
+    [controller.window orderFront:nil];
+    NSOutlineView *outline = [controller valueForKey:@"magicMouseOutlineView"];
+    NSTableCellView *cell = [outline viewAtColumn:[outline columnWithIdentifier:@"Gesture"] row:1 makeIfNecessary:YES];
+    [cell mouseEntered:hoverEvent(NSEventTypeMouseEntered, cell)];
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
+    NSPopover *popover = [cell valueForKey:@"previewPopover"];
+    assert(popover.shown);
+    GesturePreviewView *view = (GesturePreviewView *)popover.contentViewController.view;
+    assert([view.ges isEqual:[outline itemAtRow:1][@"Gesture"]]);
+    NSTimer *timer = [[view valueForKey:@"timer"] retain];
+    assert(timer.valid);
+    [cell mouseExited:hoverEvent(NSEventTypeMouseExited, cell)];
+    assert(!timer.valid && ![cell valueForKey:@"previewPopover"]);
+    [timer release];
+    [controller.window orderOut:nil];
+    puts("PASS gesture previews: all devices, popup changes, drawing, fallback and hover cleanup");
 }
 
 static NSArray *mappingTree(NSString *action) {
@@ -205,6 +261,7 @@ int main(void) {
         testPreferences();
         testDisabledInput();
         testMenuSync();
+        testGesturePreviews();
         testConcurrentMappings();
         testWindows();
         testFrames();

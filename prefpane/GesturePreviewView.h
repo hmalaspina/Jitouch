@@ -26,11 +26,10 @@ typedef struct {
 @interface GesturePreviewView : NSView {
     NSTimer *timer;
     HandGesture hg;
-    int counter;
+    NSTimeInterval startTime;
     int handed;
     NSString *ges;
     int device;
-    int lastI;
 }
 
 - (id)initWithDevice:(int)aDevice;
@@ -38,6 +37,9 @@ typedef struct {
 - (void)startTimer;
 - (void)stopTimer;
 
+@property (nonatomic, readonly) BOOL hasAnimation;
+// Horizontal distance between drawing fingers, as a fraction of trackpad width.
+@property (nonatomic) CGFloat drawingSpacing;
 @property (nonatomic) int handed;
 @property (nonatomic, retain) NSString *ges;
 

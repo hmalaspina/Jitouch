@@ -50,7 +50,8 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 ## Reste à faire (roadmap Option C)
 - ~~**C4** : ajout/suppression de mappings gesture→commande~~ **fait** (C4a `68c3125` + C4b `005dc16`, validés au runtime).
 - ~~**C5** : règles par application~~ **fait** (C5a `8879af4` ajout d'apps, C5b `2092b42` suppression de règles app, C5c `d85a331` « All Applications » re-créable + bouton « Defaults » par onglet ; fallback moteur déjà en place et validé au runtime).
-- **C6** : cas spéciaux — ~~capture de raccourci clavier~~ **fait** (C6a `74007c1`) ; restent : « Open File… »/« Open Website… » (`OpenFilePath`/`OpenURL`), gestes à commande imposée (Move/Resize, Auto Scroll), `GesturePreviewView`, panels/sheets d'édition avancés.
+- **C6** : cas spéciaux — ~~capture de raccourci clavier~~ **fait** (C6a `74007c1`) ; restent : « Open File… »/« Open Website… » (`OpenFilePath`/`OpenURL`), gestes à commande imposée (Move/Resize, Auto Scroll), panels/sheets d'édition avancés.
+- **Aperçu des gestes terminé**. Dans Trackpad, Magic Mouse et Recognition, survoler le nom d’un geste pendant 0,2 s pour voir le mouvement. « Add Mapping » anime le geste sélectionné. Un cercle autour d’un doigt indique un clic ou une pression. « All Unassigned Gestures » est une règle de repli sans animation. L’app compile directement `prefpane/GesturePreviewView.{h,m}`. Les tests `jitouch/Tests/run.sh --sanitize` couvrent les trois catalogues et la fermeture de la bulle au survol.
 - Annexes : ajouter le family ID 111 à la liste en dur ; migration ARC (chantier lourd) ; test runtime du `launchctl` (nécessite un LaunchAgent configuré).
 
 ## Pour continuer

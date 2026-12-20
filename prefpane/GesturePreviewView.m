@@ -13,38 +13,58 @@
 @synthesize handed, ges;
 
 - (id)initWithDevice:(int)aDevice {
-    device = aDevice;
-    NSRect frameRect;
-    if (device == 0)
-        frameRect = NSMakeRect(0, 0, 4*50*0.9, 3*50*0.9);
-    else
-        frameRect = NSMakeRect(0, 0, 2.3*50*0.9, 4*50*0.9);
-    if (self = [super initWithFrame:frameRect]) {
+    NSSize size = aDevice == 1 ? NSMakeSize(128, 200) : NSMakeSize(204, 156);
+    self = [super initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    if (self) {
+        device = aDevice;
+        self.drawingSpacing = 0.38;
     }
     return self;
 }
 
-static inline float mylen(float dx, float dy) {
-    return sqrtf(dx*dx + dy*dy);
+// Sample by distance so the fingers follow a letter at a steady speed.
+// Recompute from the segment start to keep redraws and simultaneous previews independent.
+static float sampleCurve(const FingerGesture *finger, float distance, NSPoint *point) {
+    NSPoint previous = NSMakePoint(finger->x[0], finger->y[0]);
+    float length = 0;
+    for (int step = 1; step <= 100 && length < distance; step++) {
+        float t = step / 100.f, u = 1 - t;
+        NSPoint next = NSMakePoint(
+            u*u*u*finger->x[0] + 3*u*u*t*finger->cpx[0] + 3*u*t*t*finger->cpx[1] + t*t*t*finger->x[1],
+            u*u*u*finger->y[0] + 3*u*u*t*finger->cpy[0] + 3*u*t*t*finger->cpy[1] + t*t*t*finger->y[1]);
+        length += hypot(next.x - previous.x, next.y - previous.y);
+        previous = next;
+    }
+    if (point) *point = previous;
+    return length;
+}
+
+- (BOOL)hasAnimation {
+    return hg.n > 0 && hg.t > 0;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    CGContextRef myContext = [[NSGraphicsContext currentContext] CGContext];
+    if (!self.hasAnimation) return;
+    CGFloat radius = device == 1 ? 36 : 10;
+    NSBezierPath *surface = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 5, 5)
+                                                          xRadius:radius yRadius:radius];
+    [NSColor.controlBackgroundColor setFill];
+    [surface fill];
+    [NSColor.separatorColor setStroke];
+    [surface stroke];
 
-    double time = counter*0.02;
-    static double accumT;
-    static double accumLen;
-    static float lastX, lastY;
-    float w = self.frame.size.width;
-    float h = self.frame.size.height;
-    float x, y;
+    CGContextRef myContext = NSGraphicsContext.currentContext.CGContext;
+    CGContextTranslateCTM(myContext, 12, 12);
+    CGFloat w = NSWidth(self.bounds) - 24;
+    CGFloat h = NSHeight(self.bounds) - 24;
+    double time = fmod(NSProcessInfo.processInfo.systemUptime - startTime, hg.t);
+    CGFloat x, y;
 
     if (hg.type) {
         CGContextSetLineJoin(myContext, kCGLineJoinRound);
         CGContextSetLineCap(myContext, kCGLineCapRound);
 
         CGContextSetLineWidth(myContext, 7.0);
-        CGContextSetRGBStrokeColor(myContext, 0.7, 0, 0, 0.6);
 
         CGContextMoveToPoint(myContext, hg.fg[0].x[0]*w, hg.fg[0].y[0]*h);
         for (int i = 0; i < hg.n; i++) {
@@ -56,7 +76,7 @@ static inline float mylen(float dx, float dy) {
                                      hg.fg[i].x[1]*w,
                                      hg.fg[i].y[1]*h);
         }
-        CGContextSetRGBStrokeColor(myContext, 0, 0, 0, 0.5);
+        [NSColor.tertiaryLabelColor setStroke];
         CGContextStrokePath(myContext);
     }
 
@@ -75,70 +95,34 @@ static inline float mylen(float dx, float dy) {
                 t = (1 - sin(3.14159/2 + t*3.14159)) / 2;
                 x = hg.fg[i].x[1]*t + hg.fg[i].x[0]*(1-t);
                 y = hg.fg[i].y[1]*t + hg.fg[i].y[0]*(1-t);
-            } else if (hg.fg[i].type == 1) {
-                double realT = (time - hg.fg[i].t[0]) / (hg.fg[i].t[1]-hg.fg[i].t[0]);
-
-                if (i+1 != lastI) {
-                    accumLen = 0;
-                    accumT = 0;
-                    x = hg.fg[i].x[0];
-                    y = hg.fg[i].y[0];
-                    lastX = x;
-                    lastY = y;
-                    lastI = i+1;
-                }
-
-                while (accumLen < realT * hg.fg[i].len) {
-                    float t = accumT;
-                    float tt = 1.0f-t;
-                    x = tt*tt*tt*hg.fg[i].x[0] + 3*tt*tt*t*hg.fg[i].cpx[0] + 3*tt*t*t*hg.fg[i].cpx[1] + t*t*t*hg.fg[i].x[1];
-                    y = tt*tt*tt*hg.fg[i].y[0] + 3*tt*tt*t*hg.fg[i].cpy[0] + 3*tt*t*t*hg.fg[i].cpy[1] + t*t*t*hg.fg[i].y[1];
-
-                    float len = mylen(lastX-x, lastY-y);
-                    accumLen += len;
-                    lastX = x;
-                    lastY = y;
-                    accumT += 0.01;
-                }
+            } else {
+                double progress = (time - hg.fg[i].t[0]) / (hg.fg[i].t[1] - hg.fg[i].t[0]);
+                NSPoint point;
+                sampleCurve(&hg.fg[i], progress * hg.fg[i].len, &point);
+                x = point.x;
+                y = point.y;
             }
         } else
             shouldDraw = NO;
 
         if (shouldDraw) {
             if (handed) x = 1.0 - x;
-
-            x *= w;
-            y *= h;
-            CGFloat min = 16.0;
-
-            x -= min / 2; // TODO: why don't we also do this with y?
-            if (hg.type) y -= min / 2;
-
+            CGRect dot = CGRectMake(x*w - 8, y*h - 8, 16, 16);
+            [NSColor.controlAccentColor setFill];
             if (hg.fg[i].pressed) {
-                CGContextSetRGBFillColor(myContext, 0.6, 0, 0, 0.6);
-                CGContextFillEllipseInRect(myContext, CGRectMake(x-4, y-4, min+8, min+8));
-
-                CGContextSetBlendMode(myContext, kCGBlendModeSourceIn);
-                CGContextSetRGBFillColor(myContext, 1.0, 1.0, 1.0, 0.8);
-                CGContextFillEllipseInRect(myContext, CGRectMake(x-2, y-2, min+4, min+4));
-                CGContextSetBlendMode(myContext, kCGBlendModeNormal);
+                [NSColor.controlAccentColor setStroke];
+                CGContextSetLineWidth(myContext, 2);
+                CGContextStrokeEllipseInRect(myContext, CGRectInset(dot, -3, -3));
             }
-            CGContextSetRGBFillColor(myContext, 0.6, 0, 0, 0.6);
-            CGContextSetLineWidth(myContext, 2.0);
-            if (hg.fg[i].type == 0) {
-                CGContextFillEllipseInRect(myContext, CGRectMake(x, y, min, min));
+            if (!hg.type || self.drawingSpacing == 0) {
+                CGContextFillEllipseInRect(myContext, dot);
             } else {
-                CGContextFillEllipseInRect(myContext, CGRectMake(x-25, y, min, min));
-                CGContextFillEllipseInRect(myContext, CGRectMake(x+25, y, min, min));
+                CGFloat offset = w * self.drawingSpacing / 2;
+                CGContextFillEllipseInRect(myContext, CGRectOffset(dot, -offset, 0));
+                CGContextFillEllipseInRect(myContext, CGRectOffset(dot, offset, 0));
                 break;
             }
         }
-    }
-
-    counter++;
-    if (time >= hg.t) {
-        counter = 0;
-        lastI = 0;
     }
 }
 
@@ -542,31 +526,18 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
 
     double accumT = 0;
     for (int i = 0; i < n; i++) {
-        hg.fg[i].x[0] = a[i*8 + 0]*0.4 + 0.3;
-        hg.fg[i].y[0] = a[i*8 + 1]*0.5 + 0.25;
-        hg.fg[i].cpx[0] = a[i*8 + 2]*0.4 + 0.3;
-        hg.fg[i].cpy[0] = a[i*8 + 3]*0.5 + 0.25;
-        hg.fg[i].cpx[1] = a[i*8 + 4]*0.4 + 0.3;
-        hg.fg[i].cpy[1] = a[i*8 + 5]*0.5 + 0.25;
-        hg.fg[i].x[1] = a[i*8 + 6]*0.4 + 0.3;
-        hg.fg[i].y[1] = a[i*8 + 7]*0.5 + 0.25;
-
-        float len = 0;
-        float t = 0;
-        float x, y, lastX, lastY;
-        while (t < 1) {
-            x = (1-t)*(1-t)*(1-t)*hg.fg[i].x[0] + 3*(1-t)*(1-t)*t*hg.fg[i].cpx[0] + 3*(1-t)*t*t*hg.fg[i].cpx[1] + t*t*t*hg.fg[i].x[1];
-            y = (1-t)*(1-t)*(1-t)*hg.fg[i].y[0] + 3*(1-t)*(1-t)*t*hg.fg[i].cpy[0] + 3*(1-t)*t*t*hg.fg[i].cpy[1] + t*t*t*hg.fg[i].y[1];
-            if (t == 0) {
-                lastX = x;
-                lastY = y;
-            }
-            len += mylen(lastX-x, lastY-y);
-            t += 0.01;
-            lastX = x;
-            lastY = y;
+        // Keep both fingertips on the surface even at the widest spacing.
+        CGFloat scale = MIN(0.4, 0.9 - self.drawingSpacing);
+        for (int end = 0; end < 2; end++) {
+            int index = i*8 + end*6;
+            int control = i*8 + 2 + end*2;
+            hg.fg[i].x[end] = (a[index] - 0.5) * scale + 0.5;
+            hg.fg[i].y[end] = (a[index+1] - 0.5) * scale * 1.25 + 0.5;
+            hg.fg[i].cpx[end] = (a[control] - 0.5) * scale + 0.5;
+            hg.fg[i].cpy[end] = (a[control+1] - 0.5) * scale * 1.25 + 0.5;
         }
 
+        float len = sampleCurve(&hg.fg[i], INFINITY, NULL);
         hg.fg[i].t[0] = accumT;
         hg.fg[i].t[1] = accumT + len*1.7;
         hg.fg[i].len = len;
@@ -1040,10 +1011,14 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
 
 
 - (void)create:(NSString*)gesture forDevice:(int)aDevice {
+    hg = (HandGesture){0};
+    startTime = NSProcessInfo.processInfo.systemUptime;
+    [self setNeedsDisplay:YES];
     [self setGes:gesture];
     device = aDevice;
 
-    if (device == 0) {
+    if (!gesture.length) return;
+    if (device != 1) {
 
         if ([gesture isEqualToString:@"Three-Finger Tap"]) {
             [self createThreeFingerTap];
@@ -1116,12 +1091,13 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
         } else if ([gesture isEqualToString:@"All Unassigned Gestures"]) {
 
         } else {
-            [self performSelector:NSSelectorFromString([NSString stringWithFormat:@"create%@",
+            SEL selector = NSSelectorFromString([NSString stringWithFormat:@"create%@",
             [[[[gesture stringByReplacingOccurrencesOfString:@" " withString:@""]
              stringByReplacingOccurrencesOfString:@"-" withString:@""]
              stringByReplacingOccurrencesOfString:@"/" withString:@"S"]
              stringByReplacingOccurrencesOfString:@"\\" withString:@"BS"]
-            ])];
+            ]);
+            if ([self respondsToSelector:selector]) [self performSelector:selector];
         }
 
     } else {
@@ -1181,11 +1157,14 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
 }
 
 - (void)startTimer {
-    timer = [NSTimer scheduledTimerWithTimeInterval:0.0175 target:self selector:@selector(handleTimer:) userInfo:nil repeats:YES];
+    if (timer) return;
+    timer = [NSTimer timerWithTimeInterval:1.0/50 target:self selector:@selector(handleTimer:) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
 - (void)stopTimer {
     [timer invalidate];
+    timer = nil;
 }
 
 - (void)dealloc {
