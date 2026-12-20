@@ -10,15 +10,6 @@
 //  The window itself is intentionally not released: long-lived singleton,
 //  a small leak is preferred over an over-release crash.
 //
-//  UI-1: System Settings-style shell — fixed-width icon sidebar on the left,
-//  mainTabView kept as the section container with its tab bar hidden
-//  (NSNoTabsBezelBorder); navigation is done through the sidebar only.
-//
-//  UI-1.5 (reversible essay): the General tab's three binary controls
-//  (Enable, Show menu bar icon, Character recognition) are NSSwitch toggles
-//  instead of the prefpane's segmented control / checkboxes. Wiring is
-//  unchanged (same globals, keys and actions); only the controls differ.
-//
 
 #import "PrefsWindowController.h"
 #import "Settings.h"
@@ -40,15 +31,23 @@
 // "−" remove mapping).
 #define kDeviceBarHeight 32.0f
 #define kDeviceBarGap    8.0f
-// UI-1: sidebar shell metrics (System Settings style).
-#define kSidebarWidth          200.0f
-#define kSidebarRowHeight      32.0f
-#define kSidebarRowSpacing     6.0f
-#define kSidebarSideInset      10.0f
-#define kSidebarTopInset       16.0f
-#define kSidebarCornerRadius   6.0f
-// Selected sidebar row background: systemGray with alpha (System Settings).
-#define kSidebarSelectionAlpha 0.2f
+#define kSidebarWidth          214.0f
+#define kPaneInset             24.0f
+#define kCardCornerRadius      13.0f
+#define kCardPadY              2.0f
+#define kCardRowHeight         44.0f
+#define kRowInset              14.0f
+#define kEndCaptionWidth       34.0f
+#define kSectionHeaderHeight   18.0f
+#define kSectionHeaderGap      8.0f
+#define kSectionGap            26.0f
+#define kColumnTopInset        16.0f
+#define kSliderLeftX           196.0f
+#define kSliderHeight          22.0f
+#define kPopupWidth            112.0f
+#define kPopupHeight           22.0f
+#define kCaptionGap            8.0f
+#define kCaptionFontSize       11.0f
 
 #pragma mark - Shortcut capture field (C6a, private to this file)
 
@@ -224,6 +223,105 @@
 
 @end
 
+#pragma mark - Navigation
+
+// Keep the view-based source list separate from the cell-based gesture outlines.
+@interface PrefsSidebarController : NSViewController <NSTableViewDataSource, NSTableViewDelegate>
+@property (nonatomic, assign) NSTabView *tabs;
+@end
+
+@implementation PrefsSidebarController
+
+- (void)loadView {
+    NSView *root = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSidebarWidth, 600)] autorelease];
+    self.view = root;
+    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:root.bounds] autorelease];
+    scroll.drawsBackground = NO;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.automaticallyAdjustsContentInsets = NO;
+    [root addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor constant:12],
+        [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor]
+    ]];
+
+    NSTableView *list = [[[NSTableView alloc] initWithFrame:scroll.bounds] autorelease];
+    list.headerView = nil;
+    list.style = NSTableViewStyleSourceList;
+    list.backgroundColor = NSColor.clearColor;
+    list.rowHeight = 36;
+    list.allowsEmptySelection = NO;
+    NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier:@"Section"] autorelease];
+    column.width = NSWidth(list.bounds);
+    [list addTableColumn:column];
+    scroll.documentView = list;
+    list.dataSource = self;
+    list.delegate = self;
+    [list reloadData];
+    [list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    return self.tabs.numberOfTabViewItems;
+}
+
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSArray *symbols = @[@"gearshape.fill", @"rectangle.and.hand.point.up.left", @"magicmouse.fill", @"pencil.and.outline"];
+    NSArray *colors = @[NSColor.systemGrayColor, NSColor.systemBlueColor, NSColor.systemTealColor, NSColor.systemPurpleColor];
+    NSTableCellView *cell = [[[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, tableView.rowHeight)] autorelease];
+    NSImageView *icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbols[row] accessibilityDescription:nil]];
+    icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
+    icon.contentTintColor = NSColor.whiteColor;
+    icon.wantsLayer = YES;
+    icon.layer.backgroundColor = [colors[row] CGColor];
+    icon.layer.cornerRadius = 5;
+    icon.frame = NSMakeRect(2, 7, 22, 22);
+    icon.autoresizingMask = NSViewMinYMargin | NSViewMaxYMargin;
+    [cell addSubview:icon];
+    NSTextField *label = [NSTextField labelWithString:[self.tabs tabViewItemAtIndex:row].label];
+    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    [label sizeToFit];
+    [label setFrameOrigin:NSMakePoint(31, floor((tableView.rowHeight - NSHeight(label.frame)) / 2))];
+    label.autoresizingMask = NSViewMinYMargin | NSViewMaxYMargin;
+    [cell addSubview:label];
+    cell.textField = label;
+    return cell;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    NSTableView *list = notification.object;
+    if (list.selectedRow < 0) return;
+    [self.tabs selectTabViewItemAtIndex:list.selectedRow];
+    self.view.window.title = self.tabs.selectedTabViewItem.label;
+}
+
+@end
+
+// AppKit centers the popup and checkbox cells, but top-aligns text by default.
+@interface PrefsGestureCell : NSTextFieldCell
+@end
+
+@implementation PrefsGestureCell
+- (void)drawInteriorWithFrame:(NSRect)frame inView:(NSView *)view {
+    CGFloat height = MIN(self.cellSize.height, NSHeight(frame));
+    frame.origin.y += floor((NSHeight(frame) - height) / 2);
+    frame.size.height = height;
+    [super drawInteriorWithFrame:frame inView:view];
+}
+@end
+
+@interface PrefsCard : NSView
+@end
+
+@implementation PrefsCard
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor.labelColor colorWithAlphaComponent:0.05] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:kCardCornerRadius yRadius:kCardCornerRadius] fill];
+}
+@end
+
 @implementation PrefsWindowController
 
 + (PrefsWindowController *)sharedController {
@@ -248,12 +346,9 @@ static NSTextField *PrefsLabel(NSString *title, NSRect frame) {
     return label;
 }
 
-// UI-1.5 (reversible essay): NSSwitch factory for the General tab's binary
-// settings. Sized to its intrinsic content size (54x24 on this system) with
-// sizeToFit, trailing edge at rightEdgeX and vertically centered on centerY,
-// so the row layout stays stable whatever the exact intrinsic size is.
 static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL action) {
     NSSwitch *sw = [[[NSSwitch alloc] initWithFrame:NSZeroRect] autorelease];
+    [sw setPrefersCompactControlSizeMetrics:YES];
     [sw sizeToFit];
     NSRect frame = [sw frame];
     frame.origin.x = rightEdgeX - frame.size.width;
@@ -262,6 +357,54 @@ static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL
     [sw setTarget:target];
     [sw setAction:action];
     return sw;
+}
+
+static NSTextField *PrefsHeaderLabel(NSString *title, NSRect frame) {
+    NSTextField *label = [NSTextField labelWithString:title];
+    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    label.frame = frame;
+    label.autoresizingMask = NSViewWidthSizable;
+    return label;
+}
+
+static NSView *PrefsCardView(NSRect frame) {
+    PrefsCard *card = [[[PrefsCard alloc] initWithFrame:frame] autorelease];
+    card.autoresizingMask = NSViewWidthSizable;
+    return card;
+}
+
+static NSView *PrefsRowSeparator(NSRect frame) {
+    NSBox *separator = [[[NSBox alloc] initWithFrame:frame] autorelease];
+    separator.boxType = NSBoxSeparator;
+    separator.autoresizingMask = NSViewWidthSizable;
+    return separator;
+}
+
+static CGFloat PrefsCaptionWidth(NSString *text) {
+    NSFont *font = [NSFont systemFontOfSize:kCaptionFontSize];
+    return ceil([text sizeWithAttributes:@{NSFontAttributeName: font}].width) + 4;
+}
+
+static NSTextField *PrefsCaptionLabel(NSString *text, NSRect frame, NSTextAlignment alignment) {
+    NSTextField *label = [[[NSTextField alloc] initWithFrame:frame] autorelease];
+    [label setStringValue:text];
+    [label setBezeled:NO];
+    [label setDrawsBackground:NO];
+    [label setEditable:NO];
+    [label setSelectable:NO];
+    [label setAlignment:alignment];
+    [label setFont:[NSFont systemFontOfSize:kCaptionFontSize]];
+    [label setTextColor:[NSColor secondaryLabelColor]];
+    [label setAutoresizingMask:NSViewMinXMargin];
+    return label;
+}
+
+static NSTextField *PrefsRowLabel(NSString *title, CGFloat x, CGFloat centerY) {
+    NSTextField *label = [NSTextField labelWithString:title];
+    label.font = [NSFont systemFontOfSize:13];
+    [label sizeToFit];
+    [label setFrameOrigin:NSMakePoint(x, round(centerY - NSHeight(label.frame) / 2))];
+    return label;
 }
 
 static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int tickMarks, id target, SEL action) {
@@ -301,49 +444,42 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
 - (void)loadWindow {
-    NSRect contentRect = NSMakeRect(0, 0, 780, 520);
+    NSRect contentRect = NSMakeRect(0, 0, 796, 580);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect
                                                   styleMask:(NSWindowStyleMaskTitled |
                                                              NSWindowStyleMaskClosable |
                                                              NSWindowStyleMaskMiniaturizable |
-                                                             NSWindowStyleMaskResizable)
+                                                             NSWindowStyleMaskResizable |
+                                                             NSWindowStyleMaskFullSizeContentView)
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
-    [window setTitle:@"Jitouch"]; // UI-1: modern shell title
-    [window setMinSize:NSMakeSize(640, 460)];
-    [window setReleasedWhenClosed:NO]; // singleton: window stays alive when closed
-    [window center];
+    window.releasedWhenClosed = NO;
+    window.title = @"General";
+    window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+    window.toolbar = [[[NSToolbar alloc] initWithIdentifier:@"JitouchSettings"] autorelease];
+    window.titlebarAppearsTransparent = YES;
+    window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    window.contentMinSize = NSMakeSize(700, 560);
     [self setWindow:window];
-    // Intentionally not released (MRC singleton, see header note).
 
-    NSView *contentView = [window contentView];
-    NSRect bounds = [contentView bounds];
-
-    // UI-1: System Settings-style shell — two horizontal zones. Fixed-width
-    // sidebar on the left (full height), content area on the right taking
-    // every remaining pixel. Plain autoresizing, no NSSplitView: the sidebar
-    // keeps its width when the window resizes while the content area grows
-    // and shrinks in both directions (kept flexible for the UI-2 restyle of
-    // the section contents).
-    sidebarView = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSidebarWidth, bounds.size.height)] autorelease];
-    [sidebarView setAutoresizingMask:NSViewHeightSizable]; // fixed width, full height
-    [contentView addSubview:sidebarView];
-
-    NSView *contentArea = [[[NSView alloc] initWithFrame:NSMakeRect(kSidebarWidth, 0, bounds.size.width - kSidebarWidth, bounds.size.height)] autorelease];
-    [contentArea setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [contentView addSubview:contentArea];
-
-    // Tab view — still the section container (extensible: more tabs can be
-    // added in Phase B), but the tab bar is hidden (NSNoTabsBezelBorder):
-    // navigation happens through the sidebar only.
-    mainTabView = [[[NSTabView alloc] initWithFrame:NSInsetRect([contentArea bounds], 10, 10)] autorelease];
-    [mainTabView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [mainTabView setTabViewType:NSNoTabsBezelBorder];
-    [contentArea addSubview:mainTabView];
+    NSViewController *detail = [[[NSViewController alloc] init] autorelease];
+    detail.view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(contentRect) - kSidebarWidth, NSHeight(contentRect))] autorelease];
+    mainTabView = [[[NSTabView alloc] initWithFrame:detail.view.bounds] autorelease];
+    mainTabView.tabViewType = NSNoTabsNoBorder;
+    mainTabView.drawsBackground = NO;
+    mainTabView.translatesAutoresizingMaskIntoConstraints = NO;
+    [detail.view addSubview:mainTabView];
+    NSLayoutGuide *area = detail.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [mainTabView.topAnchor constraintEqualToAnchor:area.topAnchor],
+        [mainTabView.bottomAnchor constraintEqualToAnchor:area.bottomAnchor],
+        [mainTabView.leadingAnchor constraintEqualToAnchor:area.leadingAnchor],
+        [mainTabView.trailingAnchor constraintEqualToAnchor:area.trailingAnchor]
+    ]];
 
     NSTabViewItem *generalItem = [[[NSTabViewItem alloc] initWithIdentifier:@"General"] autorelease];
     [generalItem setLabel:@"General"];
-    NSView *generalView = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
+    NSView *generalView = [[[NSView alloc] initWithFrame:mainTabView.bounds] autorelease];
     [generalView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; // remplit l'onglet
     [generalItem setView:generalView];
     [mainTabView addTabViewItem:generalItem];
@@ -360,164 +496,161 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton addAppButton:&magicMouseAddAppButton defaultsButton:&magicMouseDefaultsButton];
     recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton addAppButton:&recognitionAddAppButton defaultsButton:&recognitionDefaultsButton];
 
-    // UI-1: sidebar rows, then the initial selection (General).
-    [self buildSidebar];
     [mainTabView selectTabViewItemAtIndex:0];
-    [self updateSidebarSelection];
-
+    PrefsSidebarController *sidebar = [[[PrefsSidebarController alloc] init] autorelease];
+    sidebar.tabs = mainTabView;
+    NSSplitViewController *split = [[[NSSplitViewController alloc] init] autorelease];
+    split.splitView.vertical = YES;
+    NSSplitViewItem *navigation = [NSSplitViewItem sidebarWithViewController:sidebar];
+    navigation.canCollapse = NO;
+    navigation.minimumThickness = kSidebarWidth;
+    navigation.maximumThickness = kSidebarWidth;
+    [split addSplitViewItem:navigation];
+    [split addSplitViewItem:[NSSplitViewItem splitViewItemWithViewController:detail]];
+    window.contentViewController = split;
+    [window setContentSize:contentRect.size];
+    [window center];
     [self syncUIFromSettings];
 }
 
-#pragma mark - Sidebar shell (UI-1)
+#pragma mark - General tab cards (UI-2, System Settings / Liquid Glass style)
 
-// Creates one sidebar row: a borderless button whose template SF Symbol image
-// hugs the left of its title (imageHugsTitle + left cell alignment position
-// the image+title unit against the left edge, System Settings style). The row
-// is tagged with its tab index so a single action (sidebarSectionClicked:)
-// serves all rows; the rounded selection background is drawn through the
-// button's layer (see updateSidebarSelection). Rows are glued to the sidebar
-// top (flexible bottom margin) so they stay put when the window height
-// changes. Symbol names were validated on this system: "trackpad" does not
-// resolve, so the Trackpad row uses "rectangle.and.hand.point.up.left" (a
-// hand pointing at a rectangle, the closest match to the System Settings
-// Trackpad icon; "hand.point.up.left" is a valid simpler alternative). A nil
-// image is skipped defensively so a bad name can never silently degrade a
-// row. Returns the button (autoreleased; owned by the sidebar hierarchy).
-- (NSButton *)sidebarButtonWithTitle:(NSString *)title symbolName:(NSString *)symbolName index:(NSInteger)index {
-    CGFloat y = [sidebarView bounds].size.height - kSidebarTopInset - kSidebarRowHeight
-                - index * (kSidebarRowHeight + kSidebarRowSpacing);
-    NSRect frame = NSMakeRect(kSidebarSideInset, y,
-                              [sidebarView bounds].size.width - 2 * kSidebarSideInset,
-                              kSidebarRowHeight);
-    NSButton *button = [[[NSButton alloc] initWithFrame:frame] autorelease];
-    [button setButtonType:NSButtonTypeMomentaryPushIn]; // holds no state: the selection is managed in updateSidebarSelection
-    [button setBordered:NO];
-    [button setTitle:title];
-    [button setImagePosition:NSImageLeft];
-    [button setImageHugsTitle:YES]; // icon directly adjacent to the title, laid out as one unit
-    [[button cell] setAlignment:NSTextAlignmentLeft]; // unit hugging the left edge
-    [button setTag:index];
-    [button setTarget:self];
-    [button setAction:@selector(sidebarSectionClicked:)];
-    [button setRefusesFirstResponder:YES]; // no focus ring on click, like System Settings rows
-    [button setWantsLayer:YES];
-    [[button layer] setCornerRadius:kSidebarCornerRadius];
-    [button setAutoresizingMask:NSViewMinYMargin]; // glued to the sidebar top
-    NSImage *image = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
-    if (image != nil) {
-        [image setTemplate:YES]; // let the cell tint the icon with the button state
-        [button setImage:image];
+// Bottom-up Y of a row inside a card (row 0 = top row).
+- (CGFloat)cardRowBottomForIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
+    return cardH - kCardPadY - (index + 1) * kCardRowHeight;
+}
+
+// Bottom-up Y of the hairline separator ABOVE row `index` (index >= 1).
+- (CGFloat)cardSeparatorYForRowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
+    return cardH - kCardPadY - index * kCardRowHeight;
+}
+
+// Adds the left-aligned row label (sized to its text, glued to the card's
+// left edge) and, for rows after the first, the hairline separator above it.
+- (void)addRowLabel:(NSString *)title toCard:(NSView *)card rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
+    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
+    [card addSubview:PrefsRowLabel(title, kRowInset, centerY)];
+    if (index > 0)
+        [card addSubview:PrefsRowSeparator(NSMakeRect(kRowInset, [self cardSeparatorYForRowIndex:index cardHeight:cardH], [card bounds].size.width - 2 * kRowInset, 1))];
+}
+
+// Adds a "label left + NSSwitch right" row. Returns the switch (autoreleased,
+// owned by the card hierarchy); the caller assigns the ivar.
+- (NSSwitch *)addSwitchRowToCard:(NSView *)card title:(NSString *)title rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
+    [self addRowLabel:title toCard:card rowIndex:index cardHeight:cardH];
+    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
+    NSSwitch *sw = PrefsSwitch([card bounds].size.width - kRowInset, centerY, self, @selector(change:));
+    [sw setAutoresizingMask:NSViewMinXMargin]; // glued to the card's right edge
+    sw.accessibilityLabel = title;
+    [card addSubview:sw];
+    return sw;
+}
+
+// All sliders share a track width and fixed space for both captions.
+- (NSSlider *)addSliderRowToCard:(NSView *)card title:(NSString *)title minCaption:(NSString *)minCaption maxCaption:(NSString *)maxCaption rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH min:(float)min max:(float)max tickMarks:(int)ticks tickValuesOnly:(BOOL)tickValuesOnly {
+    [self addRowLabel:title toCard:card rowIndex:index cardHeight:cardH];
+    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
+    CGFloat cardW = [card bounds].size.width;
+    CGFloat rightReserve = kRowInset + (maxCaption != nil ? kEndCaptionWidth + kCaptionGap : 0.0f);
+    NSSlider *slider = PrefsSlider(NSMakeRect(kSliderLeftX, centerY - kSliderHeight / 2.0, cardW - kSliderLeftX - rightReserve, kSliderHeight),
+                                   min, max, ticks, self, @selector(change:));
+    [slider setControlSize:NSControlSizeSmall];
+    [slider setAllowsTickMarkValuesOnly:tickValuesOnly];
+    [slider setAutoresizingMask:NSViewWidthSizable]; // fixed left edge + fixed right reserve, flexible width
+    slider.accessibilityLabel = title;
+    [card addSubview:slider];
+    if (minCaption != nil) {
+        CGFloat w = PrefsCaptionWidth(minCaption);
+        // Right-aligned, ending just before the slider's fixed left edge.
+        // Glued LEFT (overrides the factory default): its position is fixed
+        // from the left like the slider's left edge, so it stays adjacent to
+        // the slider when the card grows.
+        NSTextField *cap = PrefsCaptionLabel(minCaption, NSMakeRect(kSliderLeftX - kCaptionGap - w, centerY - 7, w, 14), NSTextAlignmentRight);
+        [cap setAutoresizingMask:NSViewMaxXMargin];
+        [card addSubview:cap];
     }
-    [sidebarView addSubview:button];
-    return button;
-}
-
-// UI-1: builds the four sidebar section rows, in tab order.
-- (void)buildSidebar {
-    sidebarGeneralButton     = [self sidebarButtonWithTitle:@"General"     symbolName:@"gearshape"                         index:0];
-    sidebarTrackpadButton    = [self sidebarButtonWithTitle:@"Trackpad"    symbolName:@"rectangle.and.hand.point.up.left" index:1];
-    sidebarMagicMouseButton  = [self sidebarButtonWithTitle:@"Magic Mouse" symbolName:@"magicmouse"                        index:2];
-    sidebarRecognitionButton = [self sidebarButtonWithTitle:@"Recognition" symbolName:@"character"                         index:3];
-}
-
-// The four sidebar row buttons, in tab order. Only called once buildSidebar
-// has created all four (a nil entry would raise).
-- (NSArray *)sidebarButtons {
-    return @[sidebarGeneralButton, sidebarTrackpadButton, sidebarMagicMouseButton, sidebarRecognitionButton];
-}
-
-// UI-1: sidebar row click -> select the matching tab (the tab bar is hidden,
-// the sidebar is the ONLY navigation) and refresh the row backgrounds.
-- (IBAction)sidebarSectionClicked:(id)sender {
-    NSInteger index = [sender tag];
-    if (index < 0 || index >= [mainTabView numberOfTabViewItems])
-        return;
-    [mainTabView selectTabViewItemAtIndex:index];
-    [self updateSidebarSelection];
-}
-
-// Highlights the row matching the tab view's current selection: rounded
-// systemGray background on the selected row, transparent on the others
-// (System Settings style). Called on row clicks and from showWindow: so the
-// sidebar stays synced with the current tab when the window opens.
-- (void)updateSidebarSelection {
-    NSTabViewItem *selectedItem = [mainTabView selectedTabViewItem];
-    NSInteger selectedIndex = (selectedItem != nil) ? [mainTabView indexOfTabViewItem:selectedItem] : NSNotFound;
-    NSColor *selectedColor = [[NSColor systemGrayColor] colorWithAlphaComponent:kSidebarSelectionAlpha];
-    for (NSButton *button in [self sidebarButtons]) {
-        BOOL isSelected = ([button tag] == selectedIndex);
-        [[button layer] setBackgroundColor:(isSelected ? selectedColor : [NSColor clearColor]).CGColor];
+    if (maxCaption != nil) {
+        // Left-aligned, right edge at the row's right inset, glued to the right.
+        [card addSubview:PrefsCaptionLabel(maxCaption, NSMakeRect(cardW - kRowInset - kEndCaptionWidth, centerY - 7, kEndCaptionWidth, 14), NSTextAlignmentLeft)];
     }
+    return slider;
+}
+
+- (NSPopUpButton *)addLogLevelRowToCard:(NSView *)card rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
+    [self addRowLabel:@"Log level" toCard:card rowIndex:index cardHeight:cardH];
+    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
+    NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect([card bounds].size.width - kRowInset - kPopupWidth, centerY - kPopupHeight / 2.0, kPopupWidth, kPopupHeight) pullsDown:NO] autorelease];
+    [popup setControlSize:NSControlSizeSmall];
+    [popup addItemsWithTitles:@[@"Error", @"Default", @"Info", @"Debug", @"Trace"]];
+    [[popup itemAtIndex:0] setTag:-1];
+    [[popup itemAtIndex:1] setTag:0];
+    [[popup itemAtIndex:2] setTag:1];
+    [[popup itemAtIndex:3] setTag:2];
+    [[popup itemAtIndex:4] setTag:3];
+    [popup setTarget:self];
+    [popup setAction:@selector(change:)];
+    [popup setAutoresizingMask:NSViewMinXMargin]; // glued to the card's right edge
+    popup.accessibilityLabel = @"Log level";
+    [card addSubview:popup];
+    return popup;
 }
 
 - (void)buildGeneralTab:(NSView *)view {
-    // Fixed-size design container (440x300), centered in the tab via flexible
-    // margins on all 4 sides: the control block stays centered when the
-    // window grows instead of sticking to the bottom-left corner.
-    NSView *container = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
-    NSRect bounds = [view bounds];
-    [container setFrameOrigin:NSMakePoint(floor((bounds.size.width - 440) / 2.0),
-                                          floor((bounds.size.height - 300) / 2.0))];
-    [container setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin];
-    [view addSubview:container];
+    CGFloat designW = [view bounds].size.width;
+    CGFloat designH = [view bounds].size.height;
+    CGFloat colW = designW - 2 * kPaneInset;
+    CGFloat cardJitouchH = 2 * kCardPadY + 3 * kCardRowHeight; // 3 rows
+    CGFloat cardPairH = 2 * kCardPadY + 2 * kCardRowHeight;       // 2 rows
+    CGFloat colH = (kSectionHeaderHeight + kSectionHeaderGap + cardJitouchH)
+                 + (kSectionGap + kSectionHeaderHeight + kSectionHeaderGap + cardPairH)
+                 + (kSectionGap + kSectionHeaderHeight + kSectionHeaderGap + cardPairH);
 
-    // Enable — prefpane scAll. UI-1.5 (reversible essay): the Off/On segmented
-    // control becomes an NSSwitch, trailing-aligned at the row's right edge
-    // like the two switch rows below (placement choice, see PrefsSwitch).
-    [container addSubview:PrefsLabel(@"Enable:", NSMakeRect(20, 258, 130, 22))];
-    swAll = PrefsSwitch(420, 269, self, @selector(change:));
-    [container addSubview:swAll];
+    // Keep labels near their controls even when the window is maximized.
+    NSView *column = [[[NSView alloc] initWithFrame:NSMakeRect(kPaneInset, designH - kColumnTopInset - colH, colW, colH)] autorelease];
+    column.translatesAutoresizingMaskIntoConstraints = NO;
+    [view addSubview:column];
+    NSLayoutConstraint *fill = [column.widthAnchor constraintEqualToAnchor:view.widthAnchor constant:-2 * kPaneInset];
+    fill.priority = NSLayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        fill,
+        [column.leadingAnchor constraintGreaterThanOrEqualToAnchor:view.leadingAnchor constant:kPaneInset],
+        [column.widthAnchor constraintLessThanOrEqualToConstant:660],
+        [column.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],
+        [column.topAnchor constraintEqualToAnchor:view.topAnchor constant:kColumnTopInset],
+        [column.heightAnchor constraintEqualToConstant:colH]
+    ]];
 
-    // Show menu bar icon — prefpane cbShowIcon. UI-1.5: the checkbox becomes a
-    // plain label + an NSSwitch (a switch carries no title of its own). The
-    // label sits at x=40, where the checkbox title used to start; the switch
-    // is trailing-aligned at x=420, the old checkbox frame's right edge.
-    NSTextField *showIconLabel = PrefsLabel(@"Show menu bar icon", NSMakeRect(40, 218, 320, 22));
-    [showIconLabel setAlignment:NSTextAlignmentLeft];
-    [container addSubview:showIconLabel];
-    swShowIcon = PrefsSwitch(420, 229, self, @selector(change:));
-    [container addSubview:swShowIcon];
+    CGFloat top = 0.0f; // top-down cursor inside the column
 
-    // Click speed — prefpane sdClickSpeed (slider = 0.5 - clickSpeed)
-    [container addSubview:PrefsLabel(@"Click speed:", NSMakeRect(20, 180, 130, 22))];
-    sdClickSpeed = PrefsSlider(NSMakeRect(160, 178, 200, 25),
-                               kClickSpeedSliderMin, kClickSpeedSliderMax, 11, self, @selector(change:));
-    [sdClickSpeed setAllowsTickMarkValuesOnly:YES];
-    [container addSubview:sdClickSpeed];
+    // --- Section "Jitouch" ---
+    [column addSubview:PrefsHeaderLabel(@"Jitouch", NSMakeRect(4, colH - top - kSectionHeaderHeight, colW - 8, kSectionHeaderHeight))];
+    top += kSectionHeaderHeight + kSectionHeaderGap;
+    NSView *cardJitouch = PrefsCardView(NSMakeRect(0, colH - top - cardJitouchH, colW, cardJitouchH));
+    [column addSubview:cardJitouch];
+    swAll = [self addSwitchRowToCard:cardJitouch title:@"Enable gestures" rowIndex:0 cardHeight:cardJitouchH];
+    swShowIcon = [self addSwitchRowToCard:cardJitouch title:@"Show menu bar icon" rowIndex:1 cardHeight:cardJitouchH];
+    loggingMode = [self addLogLevelRowToCard:cardJitouch rowIndex:2 cardHeight:cardJitouchH];
+    top += cardJitouchH + kSectionGap;
 
-    // Sensitivity — prefpane sdSensitivity (slider = stvt, direct)
-    [container addSubview:PrefsLabel(@"Sensitivity:", NSMakeRect(20, 142, 130, 22))];
-    sdSensitivity = PrefsSlider(NSMakeRect(160, 140, 200, 25),
-                                kSensitivitySliderMin, kSensitivitySliderMax, 10, self, @selector(change:));
-    [sdSensitivity setAllowsTickMarkValuesOnly:YES];
-    [container addSubview:sdSensitivity];
+    // --- Section "Tracking" ---
+    [column addSubview:PrefsHeaderLabel(@"Tracking", NSMakeRect(4, colH - top - kSectionHeaderHeight, colW - 8, kSectionHeaderHeight))];
+    top += kSectionHeaderHeight + kSectionHeaderGap;
+    NSView *cardTracking = PrefsCardView(NSMakeRect(0, colH - top - cardPairH, colW, cardPairH));
+    [column addSubview:cardTracking];
+    // The slider stores 0.5 - clickSpeed, so faster taps are on the right.
+    sdClickSpeed = [self addSliderRowToCard:cardTracking title:@"Click speed" minCaption:@"Slow" maxCaption:@"Fast" rowIndex:0 cardHeight:cardPairH min:kClickSpeedSliderMin max:kClickSpeedSliderMax tickMarks:11 tickValuesOnly:YES];
+    // A higher contact size threshold requires a larger touch.
+    sdSensitivity = [self addSliderRowToCard:cardTracking title:@"Sensitivity" minCaption:@"High" maxCaption:@"Low" rowIndex:1 cardHeight:cardPairH min:kSensitivitySliderMin max:kSensitivitySliderMax tickMarks:10 tickValuesOnly:YES];
+    top += cardPairH + kSectionGap;
 
-    // Character recognition (trackpad) — prefpane cbTrackpad. UI-1.5: same
-    // label + NSSwitch pattern as the "Show menu bar icon" row above.
-    NSTextField *charRegLabel = PrefsLabel(@"Character recognition (trackpad)", NSMakeRect(40, 102, 320, 22));
-    [charRegLabel setAlignment:NSTextAlignmentLeft];
-    [container addSubview:charRegLabel];
-    swCharRegTP = PrefsSwitch(420, 113, self, @selector(change:));
-    [container addSubview:swCharRegTP];
-
-    // Finger spacing (index-ring distance) — prefpane indexRing
-    [container addSubview:PrefsLabel(@"Finger spacing:", NSMakeRect(20, 64, 130, 22))];
-    sdFingerSpacing = PrefsSlider(NSMakeRect(160, 62, 200, 25),
-                                  kFingerSpacingSliderMin, kFingerSpacingSliderMax, 0, self, @selector(change:));
-    [container addSubview:sdFingerSpacing];
-
-    // Log level — prefpane loggingMode (tags -1, 0, 1, 2, 3)
-    [container addSubview:PrefsLabel(@"Log level:", NSMakeRect(20, 24, 130, 22))];
-    loggingMode = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(160, 22, 130, 26) pullsDown:NO] autorelease];
-    [loggingMode addItemsWithTitles:@[@"Error", @"Default", @"Info", @"Debug", @"Trace"]];
-    [[loggingMode itemAtIndex:0] setTag:-1];
-    [[loggingMode itemAtIndex:1] setTag:0];
-    [[loggingMode itemAtIndex:2] setTag:1];
-    [[loggingMode itemAtIndex:3] setTag:2];
-    [[loggingMode itemAtIndex:4] setTag:3];
-    [loggingMode setTarget:self];
-    [loggingMode setAction:@selector(change:)];
-    [container addSubview:loggingMode];
+    // --- Section "Recognition" ---
+    [column addSubview:PrefsHeaderLabel(@"Recognition", NSMakeRect(4, colH - top - kSectionHeaderHeight, colW - 8, kSectionHeaderHeight))];
+    top += kSectionHeaderHeight + kSectionHeaderGap;
+    NSView *cardRecognition = PrefsCardView(NSMakeRect(0, colH - top - cardPairH, colW, cardPairH));
+    [column addSubview:cardRecognition];
+    swCharRegTP = [self addSwitchRowToCard:cardRecognition title:@"Recognize characters on trackpad" rowIndex:0 cardHeight:cardPairH];
+    // Finger spacing is charRegIndexRingDistance, used directly: right = wider.
+    sdFingerSpacing = [self addSliderRowToCard:cardRecognition title:@"Finger spacing" minCaption:@"Narrow" maxCaption:@"Wide" rowIndex:1 cardHeight:cardPairH min:kFingerSpacingSliderMin max:kFingerSpacingSliderMax tickMarks:0 tickValuesOnly:NO];
 }
 
 #pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
@@ -529,7 +662,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // a mapping to the target app, "−" removes the selected mapping or app rule,
 // "+ App" adds an application rule, "Defaults" restores the device defaults).
 // Returns the outline view (autoreleased, retained by the view hierarchy);
-// the "(aucune config)" placeholder label and the bar buttons are returned
+// the empty-state placeholder label and the bar buttons are returned
 // via placeholderOut / addButtonOut / removeButtonOut / addAppButtonOut /
 // defaultsButtonOut.
 - (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut addAppButton:(NSButton **)addAppButtonOut defaultsButton:(NSButton **)defaultsButtonOut {
@@ -539,16 +672,22 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [item setView:view];
     [mainTabView addTabViewItem:item];
 
-    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSInsetRect([view bounds], 10, 10)] autorelease];
+    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSInsetRect([view bounds], kPaneInset, 16)] autorelease];
     [scroll setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [scroll setHasVerticalScroller:YES];
     [scroll setHasHorizontalScroller:YES];
-    [scroll setBorderType:NSBezelBorder];
+    scroll.borderType = NSNoBorder;
+    scroll.wantsLayer = YES;
+    scroll.layer.cornerRadius = kCardCornerRadius;
+    scroll.layer.masksToBounds = YES;
 
     NSOutlineView *outline = [[[NSOutlineView alloc] initWithFrame:[scroll bounds]] autorelease];
 
     NSTableColumn *gestureCol = [[[NSTableColumn alloc] initWithIdentifier:@"Gesture"] autorelease];
     [[gestureCol headerCell] setStringValue:@"Gesture"];
+    PrefsGestureCell *gestureCell = [[[PrefsGestureCell alloc] initTextCell:@""] autorelease];
+    gestureCell.lineBreakMode = NSLineBreakByTruncatingTail;
+    [gestureCol setDataCell:gestureCell];
     [gestureCol setWidth:190];
     [gestureCol setResizingMask:NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask];
     [gestureCol setEditable:NO]; // gesture names stay read-only
@@ -603,7 +742,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [outline setOutlineTableColumn:gestureCol];
     [outline setDataSource:self];
     [outline setDelegate:self];
-    [outline setRowHeight:26.0]; // UI-1: taller rows so the lists breathe; cells stay vertically centered (default NSCell behavior)
+    [outline setRowHeight:34];
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
 
@@ -624,8 +763,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                                 sf.origin.y + floor((sf.size.height - phHeight) / 2.0),
                                 sf.size.width,
                                 phHeight);
-    NSTextField *placeholder = PrefsLabel(@"(aucune config)", phFrame);
-    [placeholder setAlignment:NSCenterTextAlignment];
+    NSTextField *placeholder = PrefsLabel(@"No gestures configured", phFrame);
+    [placeholder setAlignment:NSTextAlignmentCenter];
     [placeholder setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin];
     [placeholder setHidden:YES];
     [view addSubview:placeholder];
@@ -655,12 +794,13 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     scrollFrame.size.height -= kDeviceBarHeight + kDeviceBarGap;
     [scroll setFrame:scrollFrame];
 
-    NSView *bar = [[[NSView alloc] initWithFrame:NSMakeRect(10, 10, [view bounds].size.width - 20, kDeviceBarHeight)] autorelease];
+    NSView *bar = [[[NSView alloc] initWithFrame:NSMakeRect(kPaneInset, 16, [view bounds].size.width - 2 * kPaneInset, kDeviceBarHeight)] autorelease];
     [bar setAutoresizingMask:NSViewWidthSizable | NSViewMaxYMargin]; // stuck to the bottom, stretched in width
     [view addSubview:bar];
 
     NSButton *addButton = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 4, 36, 24)] autorelease];
     [addButton setTitle:@"+"];
+    addButton.toolTip = @"Add gesture";
     [addButton setBezelStyle:NSBezelStyleRounded];
     [addButton setTag:device];
     [addButton setTarget:self];
@@ -671,6 +811,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSButton *removeButton = [[[NSButton alloc] initWithFrame:NSMakeRect(44, 4, 36, 24)] autorelease];
     [removeButton setTitle:@"−"];
+    removeButton.toolTip = @"Remove selected gesture or application";
     [removeButton setBezelStyle:NSBezelStyleRounded];
     [removeButton setTag:device];
     [removeButton setTarget:self];
@@ -680,8 +821,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (removeButtonOut) *removeButtonOut = removeButton;
 
     // "+ App" (add application rule): always enabled, no selection needed.
-    NSButton *addAppButton = [[[NSButton alloc] initWithFrame:NSMakeRect(88, 4, 60, 24)] autorelease];
-    [addAppButton setTitle:@"+ App"];
+    NSButton *addAppButton = [[[NSButton alloc] initWithFrame:NSMakeRect(88, 4, 124, 24)] autorelease];
+    [addAppButton setTitle:@"Add Application…"];
     [addAppButton setBezelStyle:NSBezelStyleRounded];
     [addAppButton setTag:device];
     [addAppButton setTarget:self];
@@ -691,8 +832,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     // "Defaults" (restore the device's default commands tree, C5c): always
     // enabled, no selection needed.
-    NSButton *defaultsButton = [[[NSButton alloc] initWithFrame:NSMakeRect(156, 4, 80, 24)] autorelease];
-    [defaultsButton setTitle:@"Defaults"];
+    NSButton *defaultsButton = [[[NSButton alloc] initWithFrame:NSMakeRect(NSWidth(bar.bounds) - 138, 4, 138, 24)] autorelease];
+    [defaultsButton setTitle:@"Restore Defaults…"];
+    defaultsButton.autoresizingMask = NSViewMinXMargin;
     [defaultsButton setBezelStyle:NSBezelStyleRounded];
     [defaultsButton setTag:device];
     [defaultsButton setTarget:self];
@@ -813,7 +955,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSString *identifier = [tableColumn identifier];
     BOOL isApp = ([item objectForKey:@"Gestures"] != nil);
 
-    if ([identifier isEqualToString:@"Command"]) {
+    if ([identifier isEqualToString:@"Gesture"]) {
+        cell.font = [NSFont systemFontOfSize:13 weight:isApp ? NSFontWeightSemibold : NSFontWeightRegular];
+    } else if ([identifier isEqualToString:@"Command"]) {
+        [(NSPopUpButtonCell *)cell setTransparent:isApp];
         // Editable popup on gesture rows; blank + disabled on app rows.
         [cell setEnabled:!isApp];
     } else if ([identifier isEqualToString:@"Enable"]) {
@@ -1444,7 +1589,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [Settings loadSettings2:settings];
 
     // The app count changed: reloadDeviceOutlines refreshes every outline,
-    // the "(aucune config)" placeholders and the mapping button states.
+    // the empty-state placeholders and the mapping button states.
     [self reloadDeviceOutlines];
     [self expandDeviceOutlines];
 
@@ -1846,7 +1991,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSWindow *window = [self window];
     [self syncUIFromSettings];        // pick up changes possibly made via the prefpane
     [self reloadDeviceOutlines];      // refresh the read-only config trees (C2)
-    [self updateSidebarSelection];    // UI-1: sync the sidebar row with the current tab
     [window makeKeyAndOrderFront:sender];
     [NSApp activateIgnoringOtherApps:YES];
     // Expand after the window is visible & laid out (async pour fiabiliser le rendu).

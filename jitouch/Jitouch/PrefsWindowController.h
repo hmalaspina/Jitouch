@@ -2,11 +2,7 @@
 //  PrefsWindowController.h
 //  Jitouch
 //
-//  In-app preferences window (Phase A).
-//  UI is built programmatically (no XIB) and replicates the prefpane mappings.
-//  UI-1: System Settings-style shell (icon sidebar + hidden tab bar); the
-//  section contents themselves are unchanged (their restyle is UI-2).
-//
+//  In-app preferences, built programmatically with AppKit.
 
 #import <Cocoa/Cocoa.h>
 
@@ -15,20 +11,7 @@
 @interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate, NSWindowDelegate, NSOpenSavePanelDelegate> {
     NSTabView *mainTabView;
 
-    // UI-1: sidebar shell (System Settings-style navigation). Fixed-width
-    // sidebar on the left of the content area; one borderless button per
-    // section, tagged with its tab index (0 = General). The selected row's
-    // rounded gray background is drawn through the button's layer.
-    // Not retained (MRC): views are owned by the view hierarchy.
-    NSView *sidebarView;
-    NSButton *sidebarGeneralButton;
-    NSButton *sidebarTrackpadButton;
-    NSButton *sidebarMagicMouseButton;
-    NSButton *sidebarRecognitionButton;
-
-    // General tab controls. UI-1.5 (reversible essay): the three binary
-    // controls are NSSwitch toggles (state = NSControlStateValueOn/Off)
-    // instead of the prefpane's segmented control / checkboxes.
+    // The view hierarchy owns the controls (MRC).
     NSSwitch *swAll;
     NSSwitch *swShowIcon;
     NSSlider *sdClickSpeed;
