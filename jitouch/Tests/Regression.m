@@ -4,6 +4,9 @@
 #import "PrefsWindowController.h"
 // Include the implementation to exercise the private callbacks without a live tap.
 #import "Gesture.m"
+JTStrokeRecognizer *JTMouseRecognizerForTesting(void);
+BOOL JTMouseStrokeCancelled(void);
+BOOL JTHasHintTimer(void);
 #import <assert.h>
 
 static void testPreferences(void) {
@@ -109,21 +112,21 @@ static void testRecognition(void) {
 }
 
 static void testCancelledDrawing(void) {
-    mouseDrawing = [[JTStrokeRecognizer alloc] init];
+    initializeStrokeInput();
+    JTStrokeRecognizer *mouseDrawing = JTMouseRecognizerForTesting();
     mouseRecognizer(0, 0, 0);
     // The original engine cancels after 22 consecutive reversals.
     for (int i = 0; i < 21; i++) assert([mouseDrawing advance:i % 2 ? M_PI : 0]);
     assert(mouseRecognizer(-10, 0, 1));
-    assert(mouseDrawingCancelled && !cancelTrackpadRecognition && !mouseHintTimer);
+    assert(JTMouseStrokeCancelled() && !inputState.cancelTrackpadRecognition && !JTHasHintTimer());
     assert(mouseRecognizer(20, 20, 1));
     assert(!mouseRecognizer(30, 30, 2));
-    cancelTrackpadRecognition = 1;
+    inputState.cancelTrackpadRecognition = 1;
     mouseRecognizer(0, 0, 0);
-    assert(!mouseDrawingCancelled && cancelTrackpadRecognition);
+    assert(!JTMouseStrokeCancelled() && inputState.cancelTrackpadRecognition);
     turnOffGestures();
     assert(!mouseRecognizer(10, 10, 2));
-    [mouseDrawing release];
-    mouseDrawing = nil;
+    releaseStrokeInput();
     puts("PASS cancelled mouse strokes stay cancelled through release, independently of trackpad");
 }
 
@@ -132,8 +135,8 @@ static void testDisabledInput(void) {
     assert(event);
     enAll = 0;
     enTPAll = enMMAll = 1;
-    trackpadHasTwoFingers = YES;
-    magicMouseThreeFingerFlag = 1;
+    inputState.trackpadHasTwoFingers = YES;
+    inputState.magicMouseThreeFingerFlag = 1;
     enCharRegMM = 1;
     assert(CGEventCallback(NULL, kCGEventLeftMouseDown, event, NULL) == event);
     assert(CGEventCallback(NULL, kCGEventScrollWheel, event, NULL) == event);
@@ -141,11 +144,11 @@ static void testDisabledInput(void) {
     turnOffGestures();
     Finger fingers[2] = {0};
     trackpadCallback(NULL, fingers, 2, 1, 0);
-    assert(!trackpadNFingers && !trackpadHasTwoFingers);
+    assert(!inputState.trackpadNFingers && !inputState.trackpadHasTwoFingers);
     enAll = 1;
     enCharRegMM = 0;
     assert(CGEventCallback(NULL, kCGEventLeftMouseDown, event, NULL) == event);
-    trackpadHasTwoFingers = YES;
+    inputState.trackpadHasTwoFingers = YES;
     assert(CGEventCallback(NULL, kCGEventLeftMouseDown, event, NULL) == NULL);
     enTPAll = 0;
     assert(CGEventCallback(NULL, kCGEventLeftMouseDown, event, NULL) == event);
@@ -602,7 +605,7 @@ static void testCalibration(void) {
         [NSRunLoop.mainRunLoop addTimer:done forMode:NSModalPanelRunLoopMode];
     }];
     [modelFor(controller) calibrate];
-    assert(fabs(charRegIndexRingDistance - 0.35) < 0.001 && !spacingSession.active);
+    assert(fabs(charRegIndexRingDistance - 0.35) < 0.001 && JTFingerSpacingSnapshot().count == 0);
     assert(fabs(modelFor(controller).fingerSpacing - 0.35) < 0.001);
     [Settings loadSettings];
     assert(fabs(charRegIndexRingDistance - 0.35) < 0.001);
@@ -692,7 +695,7 @@ static void testEventScheduling(void) {
     enAll = enTPAll = enMMAll = enCharRegTP = 1;
     __block int restarts = 0;
     __block BOOL staleDrawing = NO;
-    updateTrackpadDrawing(gestureGeneration, ^{ staleDrawing = YES; });
+    updateTrackpadDrawing(inputState.gestureGeneration, ^{ staleDrawing = YES; });
     deviceList = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     reloadDevices(^{ restarts += 10; });
     reloadDevices(^{ restarts++; });
@@ -703,17 +706,17 @@ static void testEventScheduling(void) {
     // Keep the worker suspended to reproduce a slow AX response without
     // communicating with Safari or posting any real input.
     dispatch_suspend(commandQueue());
-    quickTabSwitching = 1;
+    inputState.quickTabSwitching = 1;
     CGEventRef event = CGEventCreate(NULL);
     for (int i = 0; i < 1000; i++)
         assert(CGEventCallback(NULL, kCGEventMouseMoved, event, NULL) == event);
     CFRelease(event);
-    assert(tabSelectionPending && tabSelectionActive(1));
+    assert(inputState.tabSelectionPending && tabSelectionActive(1));
     turnOffGestures();
     assert(!tabSelectionActive(1));
     dispatch_resume(commandQueue());
     dispatch_sync(commandQueue(), ^{});
-    assert(!tabSelectionPending);
+    assert(!inputState.tabSelectionPending);
     [Settings applyScalarSettings];
     puts("PASS wake coalescing, device families, stale drawing and deferred Safari moves");
 }
@@ -843,19 +846,19 @@ static void testFrames(void) {
     for (int i = 0; i < 5000; i++) {
         Finger hover[2] = {0};
         trackpadCallback(NULL, hover, 2, i + 1, i);
-        assert(trackpadNFingers == 2);
+        assert(inputState.trackpadNFingers == 2);
         trackpadCallback(NULL, NULL, 0, i + 1.5, i);
-        assert(!trackpadNFingers);
+        assert(!inputState.trackpadNFingers);
     }
     trackpadCallback(NULL, NULL, 2, 5002, 0);
-    assert(!trackpadNFingers);
+    assert(!inputState.trackpadNFingers);
 
     Finger single = {0};
     single.state = MTTouchStateTouching;
     single.px = single.py = 0.5;
-    autoScrollFlag = 1;
+    inputState.autoScrollFlag = 1;
     trackpadCallback(NULL, &single, 1, 5003, 0);
-    assert(!autoScrollFlag);
+    assert(!inputState.autoScrollFlag);
     trackpadCallback(NULL, NULL, 0, 5004, 0);
     magicMouseCallback(NULL, &single, 1, 0, 0);
     magicMouseCallback(NULL, NULL, 0, 0.5, 1);
@@ -863,9 +866,9 @@ static void testFrames(void) {
     // Every replacement for the first contact is also below the active region.
     Finger edges[4] = {0};
     for (int i = 0; i < 4; i++) edges[i].px = 0.5;
-    disableHorizontalScroll = 1;
+    inputState.disableHorizontalScroll = 1;
     magicMouseCallback(NULL, edges, 4, 1, 0);
-    assert(!disableHorizontalScroll && !middleClickFlag && !magicMouseThreeFingerFlag);
+    assert(!inputState.disableHorizontalScroll && !inputState.middleClickFlag && !inputState.magicMouseThreeFingerFlag);
     magicMouseCallback(NULL, NULL, 0, 2, 1);
     magicMouseCallback(NULL, NULL, 1, 3, 2);
     puts("PASS 10000 trackpad frames, missing data and consecutive invalid mouse contacts");

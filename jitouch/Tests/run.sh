@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../Jitouch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 domain="com.jitouch.tests.$(uuidgen)"
-flags=(-O0)
+flags=(-O0 -DJITOUCH_TESTS=1)
 swift_flags=(-Onone)
 if [[ ${1:-} == --sanitize ]]; then
   swift_flags+=(-g -sanitize=address)
@@ -19,6 +19,7 @@ clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   "$work/Jitouch.o" -L"$(dirname "$(xcrun -f swiftc)")/../lib/swift/macosx" \
   -L"$(xcrun --show-sdk-path)/usr/lib/swift" \
   ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m \
+  GestureCommands.m TrackpadGestures.m MouseGestures.m StrokeInput.m \
   CursorView.m CursorWindow.m \
   KeyUtility.m \
   -F"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks" \

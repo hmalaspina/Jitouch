@@ -26,6 +26,10 @@
 		F1B12421B42C4871911B4B3D /* CommandResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF45693953F8473085CD72A4 /* CommandResolver.swift */; };
 		1B981CE410916F5400652C8F /* CursorWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B981CE310916F5400652C8F /* CursorWindow.m */; };
 		1B981CF11091713E00652C8F /* CursorView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B981CF01091713E00652C8F /* CursorView.m */; };
+		C766AE70950C4377A5CF5D6A /* GestureCommands.m in Sources */ = {isa = PBXBuildFile; fileRef = D8D338E0C3014EC3AA566F85 /* GestureCommands.m */; };
+		06240A2447A540B99C22E998 /* TrackpadGestures.m in Sources */ = {isa = PBXBuildFile; fileRef = A53D0AEDD32F402095D0D5B4 /* TrackpadGestures.m */; };
+		FFB794AC393443148A78DC44 /* MouseGestures.m in Sources */ = {isa = PBXBuildFile; fileRef = 4254260207F84B99AAE63DA0 /* MouseGestures.m */; };
+		41FEAF99FBC94A06AFDC47A0 /* StrokeInput.m in Sources */ = {isa = PBXBuildFile; fileRef = 03A4FF8004CD4AEC870BBE7E /* StrokeInput.m */; };
 		1BF5AA6F10790134000CF532 /* Gesture.m in Sources */ = {isa = PBXBuildFile; fileRef = 1BF5AA6E10790134000CF532 /* Gesture.m */; };
 		1DDD58160DA1D0A300B32029 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 1DDD58140DA1D0A300B32029 /* MainMenu.xib */; };
 		7B24200A15F945D000EDAD3D /* logosmall@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = 7B24200815F945D000EDAD3D /* logosmall@2x.png */; };
@@ -78,7 +82,13 @@
 		1B981CE310916F5400652C8F /* CursorWindow.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = CursorWindow.m; sourceTree = "<group>"; };
 		1B981CEF1091713E00652C8F /* CursorView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CursorView.h; sourceTree = "<group>"; };
 		1B981CF01091713E00652C8F /* CursorView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = CursorView.m; sourceTree = "<group>"; };
+		E65937BD012F4B04A3938DC0 /* GestureInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GestureInternal.h; sourceTree = "<group>"; };
+		C03FD6897A64432DB91966A0 /* Multitouch.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Multitouch.h; sourceTree = "<group>"; };
 		1BF5AA6D10790134000CF532 /* Gesture.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Gesture.h; sourceTree = "<group>"; };
+		D8D338E0C3014EC3AA566F85 /* GestureCommands.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GestureCommands.m; sourceTree = "<group>"; };
+		A53D0AEDD32F402095D0D5B4 /* TrackpadGestures.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = TrackpadGestures.m; sourceTree = "<group>"; };
+		4254260207F84B99AAE63DA0 /* MouseGestures.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MouseGestures.m; sourceTree = "<group>"; };
+		03A4FF8004CD4AEC870BBE7E /* StrokeInput.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = StrokeInput.m; sourceTree = "<group>"; };
 		1BF5AA6E10790134000CF532 /* Gesture.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Gesture.m; sourceTree = "<group>"; };
 		256AC3F00F4B6AF500CF3369 /* Jitouch_Prefix.pch */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Jitouch_Prefix.pch; sourceTree = "<group>"; };
 		29B97316FDCFA39411CA2CEA /* main.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
@@ -153,7 +163,13 @@
 				B21DCD6B31B89411A5FEA272 /* JitouchBridge.h */,
 				EE3DCD6B31B89411A5FEA272 /* GestureDevice.h */,
 				DF45693953F8473085CD72A4 /* CommandResolver.swift */,
+				E65937BD012F4B04A3938DC0 /* GestureInternal.h */,
+				C03FD6897A64432DB91966A0 /* Multitouch.h */,
 				1BF5AA6D10790134000CF532 /* Gesture.h */,
+				D8D338E0C3014EC3AA566F85 /* GestureCommands.m */,
+				A53D0AEDD32F402095D0D5B4 /* TrackpadGestures.m */,
+				4254260207F84B99AAE63DA0 /* MouseGestures.m */,
+				03A4FF8004CD4AEC870BBE7E /* StrokeInput.m */,
 				1BF5AA6E10790134000CF532 /* Gesture.m */,
 				1B981CE210916F5400652C8F /* CursorWindow.h */,
 				1B981CE310916F5400652C8F /* CursorWindow.m */,
@@ -321,6 +337,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				8D11072D0486CEB800E47090 /* main.m in Sources */,
+				C766AE70950C4377A5CF5D6A /* GestureCommands.m in Sources */,
+				06240A2447A540B99C22E998 /* TrackpadGestures.m in Sources */,
+				FFB794AC393443148A78DC44 /* MouseGestures.m in Sources */,
+				41FEAF99FBC94A06AFDC47A0 /* StrokeInput.m in Sources */,
 				1BF5AA6F10790134000CF532 /* Gesture.m in Sources */,
 				1B981CE410916F5400652C8F /* CursorWindow.m in Sources */,
 				1B981CF11091713E00652C8F /* CursorView.m in Sources */,
