@@ -13,6 +13,7 @@
 
 #import "PrefsWindowController.h"
 #import "Settings.h"
+#import "GestureCatalog.h"
 #import "Gesture.h"
 #import "JitouchAppDelegate.h"
 
@@ -106,10 +107,11 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 
     [self buildGeneralTab:generalView];
 
-    // Device tabs (Phase B, C2): read-only config trees fed by the Settings globals.
-    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" placeholder:&trackpadPlaceholder];
-    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" placeholder:&magicMousePlaceholder];
-    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" placeholder:&recognitionPlaceholder];
+    // Device tabs (Phase B/C3): config trees fed by the Settings globals.
+    // Gesture rows are editable (Command popup, Enable checkbox).
+    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" device:TRACKPAD placeholder:&trackpadPlaceholder];
+    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder];
+    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder];
 
     [self syncUIFromSettings];
 }
@@ -168,12 +170,14 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [view addSubview:loggingMode];
 }
 
-#pragma mark - Device tabs (Phase B, C2): read-only config trees
+#pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
 
 // Adds a tab with an NSOutlineView (2 levels: applications -> gestures).
+// Gesture rows are editable (Command popup, Enable checkbox); app rows are
+// read-only indicators (per-row cell state in willDisplayCell:).
 // Returns the outline view (autoreleased, retained by the view hierarchy);
 // the "(aucune config)" placeholder label is returned via placeholderOut.
-- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label placeholder:(NSTextField **)placeholderOut {
+- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut {
     NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:label] autorelease];
     [item setLabel:label];
     NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
@@ -192,12 +196,33 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [[gestureCol headerCell] setStringValue:@"Gesture"];
     [gestureCol setWidth:190];
     [gestureCol setResizingMask:NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask];
+    [gestureCol setEditable:NO]; // gesture names stay read-only
     [outline addTableColumn:gestureCol];
 
     NSTableColumn *commandCol = [[[NSTableColumn alloc] initWithIdentifier:@"Command"] autorelease];
     [[commandCol headerCell] setStringValue:@"Command"];
     [commandCol setWidth:150];
     [commandCol setResizingMask:NSTableColumnUserResizingMask];
+    // Popup listing the device's builtin commands + "-" (no command) at the
+    // end, like the prefpane's action button. NSPopUpButtonCell's objectValue
+    // is the selected item's INDEX (NSNumber), not its title: the data source
+    // converts Command <-> index (see objectValueForTableColumn: and
+    // outlineView:setObjectValue:forTableColumn:byItem:).
+    NSPopUpButtonCell *commandCell = [[[NSPopUpButtonCell alloc] initTextCell:@"" pullsDown:NO] autorelease];
+    [commandCell setControlSize:NSControlSizeSmall];
+    [commandCell setFont:[NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]]];
+    NSMenu *commandMenu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    for (NSString *title in [GestureCatalog commandsForDevice:device]) {
+        if ([title isEqualToString:@"---"])
+            [commandMenu addItem:[NSMenuItem separatorItem]];
+        else
+            [commandMenu addItemWithTitle:title action:NULL keyEquivalent:@""];
+    }
+    [commandMenu addItem:[NSMenuItem separatorItem]];
+    [commandMenu addItemWithTitle:@"-" action:NULL keyEquivalent:@""];
+    [commandCell setMenu:commandMenu];
+    [commandCol setDataCell:commandCell];
+    [commandCol setEditable:YES];
     [outline addTableColumn:commandCol];
 
     NSTableColumn *enableCol = [[[NSTableColumn alloc] initWithIdentifier:@"Enable"] autorelease];
@@ -208,14 +233,16 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     NSButtonCell *enableCell = [[[NSButtonCell alloc] init] autorelease];
     [enableCell setButtonType:NSButtonTypeSwitch];
     [enableCell setTitle:@""];
+    [enableCell setControlSize:NSControlSizeSmall];
     [enableCell setAllowsMixedState:YES]; // app-level rows can show the mixed state
     [enableCol setDataCell:enableCell];
+    [enableCol setEditable:YES];
     [outline addTableColumn:enableCol];
 
     [outline setOutlineTableColumn:gestureCol];
     [outline setDataSource:self];
-    // Read-only: no setObjectValue:forTableColumn:byItem: is implemented,
-    // so checkbox clicks are never persisted.
+    [outline setDelegate:self];
+    [outline setRowHeight:20.0]; // room for the small popup/checkbox cells
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
 
@@ -244,7 +271,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [recognitionPlaceholder setHidden:([recognitionCommands count] > 0)];
 }
 
-#pragma mark - NSOutlineViewDataSource (read-only)
+#pragma mark - NSOutlineViewDataSource
 
 // Items: nil = root -> app dicts ({Application, Path, Gestures:[...]});
 // app dict -> its gesture dicts ({Gesture, Command, Enable, ...}); gesture dict = leaf.
@@ -275,7 +302,19 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     if ([identifier isEqualToString:@"Gesture"]) {
         return [item objectForKey:(isApp ? @"Application" : @"Gesture")];
     } else if ([identifier isEqualToString:@"Command"]) {
-        return isApp ? nil : [item objectForKey:@"Command"];
+        // NSPopUpButtonCell's objectValue is the selected item's INDEX
+        // (NSNumber), not its title: returning the raw command string would
+        // make the popup select index 0 whatever the command.
+        if (isApp)
+            return nil; // blank popup, disabled in willDisplayCell:
+        NSMenu *menu = [[tableColumn dataCell] menu];
+        if (menu == nil)
+            return nil;
+        NSString *command = [item objectForKey:@"Command"];
+        NSInteger index = [command length] ? [menu indexOfItemWithTitle:command] : -1;
+        if (index < 0)
+            index = [menu indexOfItemWithTitle:@"-"]; // unset/unknown command -> "-" (prefpane behavior)
+        return (index >= 0) ? [NSNumber numberWithInteger:index] : nil;
     } else if ([identifier isEqualToString:@"Enable"]) {
         if (!isApp)
             return [item objectForKey:@"Enable"];
@@ -294,6 +333,163 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
         return [NSNumber numberWithInt:NSControlStateValueOff];
     }
     return nil;
+}
+
+#pragma mark - NSOutlineViewDelegate (per-row cell state)
+
+- (void)outlineView:(NSOutlineView *)outlineView willDisplayCell:(NSCell *)cell forTableColumn:(NSTableColumn *)tableColumn item:(id)item {
+    NSString *identifier = [tableColumn identifier];
+    BOOL isApp = ([item objectForKey:@"Gestures"] != nil);
+
+    if ([identifier isEqualToString:@"Command"]) {
+        // Editable popup on gesture rows; blank + disabled on app rows.
+        [cell setEnabled:!isApp];
+    } else if ([identifier isEqualToString:@"Enable"]) {
+        if (isApp) {
+            // Aggregate indicator (On / Off / Mixed), not editable. Re-apply
+            // the aggregated value here: the shared cell may still carry the
+            // previous row's allowsMixedState when the table sets objectValue.
+            [cell setEnabled:NO];
+            [cell setAllowsMixedState:YES];
+            [cell setObjectValue:[self outlineView:outlineView objectValueForTableColumn:tableColumn byItem:item]];
+        } else {
+            // Let the cell handle its own toggle on click: do NOT re-apply
+            // setObjectValue: here (it would fight the click); just enable it.
+            [cell setEnabled:YES];
+            [cell setAllowsMixedState:NO];
+        }
+    }
+}
+
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldEditTableColumn:(NSTableColumn *)tableColumn item:(id)item {
+    // App-level rows are read-only indicators; the Gesture column never edits.
+    if ([item objectForKey:@"Gestures"] != nil)
+        return NO;
+    return ![[tableColumn identifier] isEqualToString:@"Gesture"];
+}
+
+#pragma mark - NSOutlineViewDataSource (editing, C3)
+
+- (int)deviceForOutlineView:(NSOutlineView *)outlineView {
+    if (outlineView == trackpadOutlineView) return TRACKPAD;
+    if (outlineView == magicMouseOutlineView) return MAGICMOUSE;
+    if (outlineView == recognitionOutlineView) return CHARRECOGNITION;
+    return -1;
+}
+
+- (NSString *)prefsKeyForDevice:(int)device {
+    switch (device) {
+        case TRACKPAD:        return @"TrackpadCommands";
+        case MAGICMOUSE:      return @"MagicMouseCommands";
+        case CHARRECOGNITION: return @"RecognitionCommands";
+    }
+    return nil;
+}
+
+// The device globals are plain pointers owned by the settings dict (same
+// convention as [Settings loadSettings2:]): re-point the global at the tree.
+- (void)setCommands:(NSMutableArray *)commands forDevice:(int)device {
+    switch (device) {
+        case TRACKPAD:        trackpadCommands = commands; break;
+        case MAGICMOUSE:      magicMouseCommands = commands; break;
+        case CHARRECOGNITION: recognitionCommands = commands; break;
+    }
+}
+
+// Deep mutable copy of a commands tree (apps -> gestures -> gesture dicts).
+// Containers loaded from the plist or received through distributed
+// notifications can be immutable, so edits are applied on a mutable copy
+// which is then written back into BOTH the device global and settings.
+- (NSMutableArray *)mutableCommandTreeCopy:(NSArray *)commands {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:commands
+                                                              format:NSPropertyListBinaryFormat_v1_0
+                                                             options:0
+                                                               error:NULL];
+    if (data == nil)
+        return nil;
+    return [NSPropertyListSerialization propertyListWithData:data
+                                                     options:NSPropertyListMutableContainersAndLeaves
+                                                      format:NULL
+                                                       error:NULL];
+}
+
+- (void)outlineView:(NSOutlineView *)outlineView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn byItem:(id)item {
+    // App-level rows are read-only indicators.
+    if (item == nil || [item objectForKey:@"Gestures"] != nil)
+        return;
+
+    NSString *identifier = [tableColumn identifier];
+    BOOL isCommand = [identifier isEqualToString:@"Command"];
+    BOOL isEnable = [identifier isEqualToString:@"Enable"];
+    if (!isCommand && !isEnable)
+        return;
+
+    int device = [self deviceForOutlineView:outlineView];
+    NSString *prefsKey = [self prefsKeyForDevice:device];
+    NSArray *commands = [self commandsForOutlineView:outlineView];
+    if (prefsKey == nil || commands == nil)
+        return;
+
+    // Resolve the new value.
+    id newValue = object;
+    if (isCommand) {
+        // The popup cell reports the selected item's INDEX (NSNumber);
+        // map it back to the command title through the column's menu.
+        NSString *title = nil;
+        if ([object isKindOfClass:[NSNumber class]]) {
+            NSMenu *menu = [[tableColumn dataCell] menu];
+            NSInteger index = [object integerValue];
+            if (index >= 0 && index < [menu numberOfItems]) {
+                NSMenuItem *menuItem = [menu itemAtIndex:index];
+                if (![menuItem isSeparatorItem])
+                    title = [menuItem title];
+            }
+        } else if ([object isKindOfClass:[NSString class]]) {
+            title = object;
+        }
+        if (title == nil)
+            return; // unresolvable selection: ignore the edit
+        if ([title length] == 0)
+            title = @"-";
+        newValue = title;
+    } else if (![object isKindOfClass:[NSNumber class]]) {
+        return;
+    }
+
+    // Locate the edited gesture in the tree.
+    id parent = [outlineView parentForItem:item];
+    NSUInteger appIndex = (parent != nil) ? [commands indexOfObjectIdenticalTo:parent] : NSNotFound;
+    NSUInteger gestureIndex = (parent != nil) ? [[parent objectForKey:@"Gestures"] indexOfObjectIdenticalTo:item] : NSNotFound;
+    if (appIndex == NSNotFound || gestureIndex == NSNotFound)
+        return;
+
+    // Apply the edit on a deep mutable copy (see mutableCommandTreeCopy:).
+    [[commands retain] autorelease]; // keep the old tree alive across the swap
+    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
+    if (newCommands == nil)
+        return;
+    NSMutableDictionary *newGesture = [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] objectAtIndex:gestureIndex];
+    if (isCommand) {
+        [newGesture setObject:newValue forKey:@"Command"];
+        // Popup entries are actions; the prefpane stores them with IsAction=YES.
+        [newGesture setObject:[NSNumber numberWithBool:YES] forKey:@"IsAction"];
+    } else {
+        [newGesture setObject:newValue forKey:@"Enable"];
+    }
+
+    // Re-point BOTH the device global and the settings dict at the new tree
+    // so they keep referencing the same objects, then persist.
+    [self setCommands:newCommands forDevice:device];
+    [settings setObject:newCommands forKey:prefsKey];
+    [Settings setKey:prefsKey with:newCommands];
+
+    // Hot-apply in memory: rebuilds the trackpadMap/magicMouseMap/
+    // recognitionMap read by the engine. Do NOT use [Settings loadSettings]:
+    // it re-reads the plist through the cfprefsd cache (stale data).
+    [Settings loadSettings2:settings];
+
+    [outlineView reloadData];
+    [self expandDeviceOutlines];
 }
 
 #pragma mark - Sync UI <-> globals

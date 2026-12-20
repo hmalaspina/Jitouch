@@ -8,7 +8,7 @@
 
 #import <Cocoa/Cocoa.h>
 
-@interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource> {
+@interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate> {
     NSTabView *mainTabView;
 
     // General tab controls
@@ -20,7 +20,8 @@
     NSSlider *sdFingerSpacing;
     NSPopUpButton *loggingMode;
 
-    // Device tabs (Phase B, C2): read-only config trees.
+    // Device tabs (Phase B/C3): config trees. Gesture rows are editable
+    // (Command popup, Enable checkbox); app rows are read-only indicators.
     // Ivars are not retained (MRC): views are owned by the view hierarchy.
     NSOutlineView *trackpadOutlineView;
     NSOutlineView *magicMouseOutlineView;
