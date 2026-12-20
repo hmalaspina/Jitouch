@@ -12,6 +12,8 @@
 		1161141CB5724656AA2848FB /* MappingEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A97A26697B144E3AAFF6762 /* MappingEditor.swift */; };
 		59D726411D654CB59ABA1A8E /* CommandAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72878285CAD4F67BB571488 /* CommandAction.swift */; };
 		7FDB5D23F8FA4739BDF57CCE /* SettingsDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D92498BD0CA41ECA449A402 /* SettingsDialogs.swift */; };
+		EAB3C81AC0DF4934BC2F7D05 /* GesturePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E63AE3167A94AE1BE816ABC /* GesturePreviewView.swift */; };
+		B44F78FC87FB4D2293D31FBE /* PreviewMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B8A415F00D1468989933C1C /* PreviewMotion.swift */; };
 		FE33FC3B961D4B44B37FBA8D /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D062E652874B538A07CC8B /* SettingsModel.swift */; };
 		6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */; };
 		160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1F98A3325D487D84AE2019 /* AboutView.swift */; };
@@ -49,7 +51,6 @@
 		A8EB72071085318200563ED4 /* logosmalloff.png in Resources */ = {isa = PBXBuildFile; fileRef = A8EB72061085318200563ED4 /* logosmalloff.png */; };
 		F1A0B003262EBEA6002157DD /* PrefsWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = F1A0B002262EBEA6002157DD /* PrefsWindowController.m */; };
 		C1C001C50000000000000003 /* GestureCatalog.m in Sources */ = {isa = PBXBuildFile; fileRef = C1C001C50000000000000002 /* GestureCatalog.m */; };
-		C6C001C50000000000000003 /* GesturePreviewView.m in Sources */ = {isa = PBXBuildFile; fileRef = C6C001C50000000000000002 /* GesturePreviewView.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -59,6 +60,8 @@
 		1A97A26697B144E3AAFF6762 /* MappingEditor.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MappingEditor.swift; sourceTree = "<group>"; };
 		B72878285CAD4F67BB571488 /* CommandAction.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CommandAction.swift; sourceTree = "<group>"; };
 		9D92498BD0CA41ECA449A402 /* SettingsDialogs.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsDialogs.swift; sourceTree = "<group>"; };
+		1E63AE3167A94AE1BE816ABC /* GesturePreviewView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GesturePreviewView.swift; sourceTree = "<group>"; };
+		9B8A415F00D1468989933C1C /* PreviewMotion.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PreviewMotion.swift; sourceTree = "<group>"; };
 		B0D062E652874B538A07CC8B /* SettingsModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneralSettingsView.swift; sourceTree = "<group>"; };
 		BC1F98A3325D487D84AE2019 /* AboutView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
@@ -108,9 +111,7 @@
 		F1A0B001262EBEA6002157DD /* PrefsWindowController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PrefsWindowController.h; sourceTree = "<group>"; };
 		F1A0B002262EBEA6002157DD /* PrefsWindowController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = PrefsWindowController.m; sourceTree = "<group>"; };
 		C1C001C50000000000000001 /* GestureCatalog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GestureCatalog.h; sourceTree = "<group>"; };
-		C6C001C50000000000000001 /* GesturePreviewView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GesturePreviewView.h; sourceTree = "<group>"; };
 		C1C001C50000000000000002 /* GestureCatalog.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GestureCatalog.m; sourceTree = "<group>"; };
-		C6C001C50000000000000002 /* GesturePreviewView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GesturePreviewView.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -138,6 +139,8 @@
 				1A97A26697B144E3AAFF6762 /* MappingEditor.swift */,
 				B72878285CAD4F67BB571488 /* CommandAction.swift */,
 				9D92498BD0CA41ECA449A402 /* SettingsDialogs.swift */,
+				1E63AE3167A94AE1BE816ABC /* GesturePreviewView.swift */,
+				9B8A415F00D1468989933C1C /* PreviewMotion.swift */,
 				B0D062E652874B538A07CC8B /* SettingsModel.swift */,
 				9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */,
 				BC1F98A3325D487D84AE2019 /* AboutView.swift */,
@@ -161,9 +164,7 @@
 				F1A0B001262EBEA6002157DD /* PrefsWindowController.h */,
 				F1A0B002262EBEA6002157DD /* PrefsWindowController.m */,
 				C1C001C50000000000000001 /* GestureCatalog.h */,
-				C6C001C50000000000000001 /* GesturePreviewView.h */,
 				C1C001C50000000000000002 /* GestureCatalog.m */,
-				C6C001C50000000000000002 /* GesturePreviewView.m */,
 				7BFB3D2418612568004A44B6 /* instructions */,
 			);
 			name = Classes;
@@ -329,6 +330,8 @@
 				1161141CB5724656AA2848FB /* MappingEditor.swift in Sources */,
 				59D726411D654CB59ABA1A8E /* CommandAction.swift in Sources */,
 				7FDB5D23F8FA4739BDF57CCE /* SettingsDialogs.swift in Sources */,
+				EAB3C81AC0DF4934BC2F7D05 /* GesturePreviewView.swift in Sources */,
+				B44F78FC87FB4D2293D31FBE /* PreviewMotion.swift in Sources */,
 				FE33FC3B961D4B44B37FBA8D /* SettingsModel.swift in Sources */,
 				6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */,
 				160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */,
@@ -341,7 +344,6 @@
 				A85024E7113B2D7600DC6EB3 /* KeyUtility.m in Sources */,
 				F1A0B003262EBEA6002157DD /* PrefsWindowController.m in Sources */,
 				C1C001C50000000000000003 /* GestureCatalog.m in Sources */,
-				C6C001C50000000000000003 /* GesturePreviewView.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

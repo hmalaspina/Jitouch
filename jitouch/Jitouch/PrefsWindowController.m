@@ -13,7 +13,6 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import "Settings.h"
 #import "GestureCatalog.h"
-#import "GesturePreviewView.h"
 #import "Gesture.h"
 #import "JitouchAppDelegate.h"
 #import "KeyUtility.h" // C6a: codeToChar: fallback for the shortcut display string
@@ -319,30 +318,12 @@ static NSString *PrefsFileTitle(NSString *path) {
 }
 @end
 
-// Apply Jitouch preferences to the shared preview without linking the old settings model.
-@interface PrefsGesturePreview : GesturePreviewView
-- (void)showGesture:(NSString *)name device:(int)device;
-@end
-
-@implementation PrefsGesturePreview
-- (void)showGesture:(NSString *)name device:(int)deviceID {
-    self.handed = deviceID == MAGICMOUSE ? enMMHanded : deviceID == TRACKPAD ? enHanded : 0;
-    if (deviceID == CHARRECOGNITION) {
-        // The two-finger recognizer requires spacing above the preference and below 0.65.
-        self.drawingSpacing = enOneDrawing && !enTwoDrawing ? 0 : fmin(0.625, fmax(0.2, charRegIndexRingDistance + 0.05));
-    }
-    // Imported preferences can contain names outside the preview's selector vocabulary.
-    if (!name || ![[GestureCatalog gesturesForDevice:deviceID] containsObject:name])
-        name = nil;
-    [self create:name forDevice:deviceID];
-    self.hidden = !self.hasAnimation;
-    if (self.hasAnimation)
-        [self startTimer];
-    else
-        [self stopTimer];
+static void showGesture(GesturePreviewView *preview, NSString *name, int device) {
+    preview.handed = device == MAGICMOUSE ? enMMHanded : device == TRACKPAD && enHanded;
+    if (device == CHARRECOGNITION)
+        preview.drawingSpacing = enOneDrawing && !enTwoDrawing ? 0 : fmin(0.625, fmax(0.2, charRegIndexRingDistance + 0.05));
+    [preview showGesture:name];
 }
-
-@end
 
 @interface GestureNameCell : NSTableCellView {
     NSPopover *previewPopover;
@@ -370,8 +351,8 @@ static NSString *PrefsFileTitle(NSString *path) {
 - (void)showPreview {
     if (previewPopover || !self.window.visible || NSIsEmptyRect(self.visibleRect)) return;
     int device = (int)self.textField.tag;
-    PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
-    [preview showGesture:self.textField.stringValue device:device];
+    GesturePreviewView *preview = [[[GesturePreviewView alloc] initWithDevice:device] autorelease];
+    showGesture(preview, self.textField.stringValue, device);
     if (!preview.hasAnimation) return;
 
     NSViewController *controller = [[[NSViewController alloc] init] autorelease];
@@ -1231,12 +1212,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)unmapped appName:(NSString *)appName editing:(BOOL)editing {
-    PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
+    GesturePreviewView *preview = [[[GesturePreviewView alloc] initWithDevice:device] autorelease];
     JTSettingsDialog *dialog = [[[JTSettingsDialog alloc] init] autorelease];
     NSString *title = [NSString stringWithFormat:@"%@ Mapping — %@", editing ? @"Edit" : @"Add", [self deviceNameForDevice:device]];
     NSInteger index = [dialog choose:title parent:self.window choices:unmapped application:appName editing:editing
                              preview:preview onSelection:^NSString *(NSString *name) {
-        [preview showGesture:name device:device];
+        showGesture(preview, name, device);
         if ([name isEqual:@"Four-Swipe-Left"] || [name isEqual:@"Four-Swipe-Right"])
             return @"If macOS intercepts this swipe, change “Swipe between full-screen apps” in Trackpad → More Gestures.";
         NSString *fixed = [GestureCatalog fixedCommandForGesture:name device:device];

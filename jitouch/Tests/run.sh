@@ -18,7 +18,7 @@ clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   -DJITOUCH_PREFERENCES_DOMAIN="\"$domain\"" \
   "$work/Jitouch.o" -L"$(dirname "$(xcrun -f swiftc)")/../lib/swift/macosx" \
   -L"$(xcrun --show-sdk-path)/usr/lib/swift" \
-  ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m GesturePreviewView.m \
+  ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m \
   CursorView.m CursorWindow.m \
   KeyUtility.m JitouchAppDelegate.m \
   -F"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks" \

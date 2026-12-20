@@ -1,7 +1,6 @@
 #import "Settings.h"
 #import <ServiceManagement/ServiceManagement.h>
 #import "GestureCatalog.h"
-#import "GesturePreviewView.h"
 #import "PrefsWindowController.h"
 // Include the implementation to exercise the private callbacks without a live tap.
 #import "Gesture.m"
