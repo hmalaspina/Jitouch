@@ -670,12 +670,27 @@ static void testWindows(void) {
     AXUIElementRef own = AXUIElementCreateApplication(getpid());
     assert(isOwnProcessElement(own));
     assert(!setWindowSize(own, 100, 100));
-    SizeHistoryKey *a = [[[SizeHistoryKey alloc] initWithKey:own] autorelease];
-    SizeHistoryKey *b = [[[SizeHistoryKey alloc] initWithKey:own] autorelease];
+    AXUIElementRef equivalent = AXUIElementCreateApplication(getpid());
+    AXUIElementRef other = AXUIElementCreateApplication(getppid());
+    JTWindowHistory *history = [[[JTWindowHistory alloc] initWithCapacity:1] autorelease];
+    NSRect original = NSMakeRect(10, 20, 700, 500);
+    NSRect full = NSMakeRect(0, 0, 1600, 1000);
+    NSRect half = NSMakeRect(800, 0, 800, 1000);
+    [history recordWindow:own before:original after:full];
     CFRelease(own);
-    NSDictionary *history = @{a: @"saved"};
-    assert([history[b] isEqual:@"saved"] && ![a isEqual:@"other"]);
-    puts("PASS missing windows, own-process protection and window history keys");
+    [history recordWindow:equivalent before:full after:half];
+    assert(NSEqualRects([history restoreWindow:equivalent current:half].rectValue, original));
+    assert(![history restoreWindow:equivalent current:half]);
+    [history recordWindow:equivalent before:original after:full];
+    assert(![history restoreWindow:equivalent current:half]);
+    assert(![history restoreWindow:equivalent current:full]);
+    [history recordWindow:equivalent before:original after:full];
+    [history recordWindow:other before:half after:full];
+    assert(![history restoreWindow:equivalent current:full]);
+    assert(NSEqualRects([history restoreWindow:other current:full].rectValue, half));
+    CFRelease(equivalent);
+    CFRelease(other);
+    puts("PASS missing windows, own-process protection, bounded history, tiling and manual resize");
 }
 
 static void testFrames(void) {

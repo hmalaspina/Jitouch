@@ -22,7 +22,6 @@
 #import "CursorWindow.h"
 #import "CursorView.h"
 #import "GestureWindow.h"
-#import "SizeHistory.h"
 #import "KeyUtility.h"
 
 #import "GestureDevice.h"
@@ -171,7 +170,7 @@ static Gesture *me;
 
 static _Atomic(int) simulating, simulatingByDevice;
 
-static NSMutableDictionary *sizeHistoryDict;
+static JTWindowHistory *windowHistory;
 
 static KeyUtility *keyUtil;
 
@@ -484,44 +483,24 @@ static void maximizeWindow(CFTypeRef window, int pos) {
 
     CGFloat appW, appH, appX, appY;
     if (!getWindowSize(window, &appW, &appH) || !getWindowPos(window, &appX, &appY)) return;
-    SizeHistoryKey *key = [[SizeHistoryKey alloc] initWithKey:window];
-    SizeHistory *sh = [sizeHistoryDict objectForKey:key];
+    NSRect before = NSMakeRect(appX, appY, appW, appH);
     if (pos == 0) {
-        if (sh) {
-            if (appX == sh.curRect.origin.x && appY == sh.curRect.origin.y && appW == sh.curRect.size.width && appH == sh.curRect.size.height) {
-                setWindowPos(window, sh.savRect.origin.x, sh.savRect.origin.y);
-                setWindowSize(window, sh.savRect.size.width, sh.savRect.size.height);
-            }
-            [sizeHistoryDict removeObjectForKey:key];
-        }
-    } else {
-        if (pos == 1) {
-            setWindowPos(window, origin.x, [[screens objectAtIndex:0] frame].size.height - origin.y - size.height);
-            setWindowSize(window, size.width, size.height);
-        } else if (pos == 2) {
-            setWindowPos(window, origin.x, [[screens objectAtIndex:0] frame].size.height - origin.y - size.height);
-            setWindowSize(window, size.width / 2, size.height);
-        }  else if (pos == 3) {
-            setWindowPos(window, origin.x + size.width / 2, [[screens objectAtIndex:0] frame].size.height - origin.y - size.height);
-            setWindowSize(window, size.width / 2, size.height);
-         }
-        CGFloat appW2, appH2, appX2, appY2;
-        if (!getWindowSize(window, &appW2, &appH2) || !getWindowPos(window, &appX2, &appY2)) {
-            [key release];
-            return;
-        }
-
-        if (!sh || sh.curRect.size.width != appW || sh.curRect.size.height != appH || sh.curRect.origin.x != appX || sh.curRect.origin.y != appY) {
-            SizeHistory *newSH = [[SizeHistory alloc] initWithCurRect:NSMakeRect(appX2, appY2, appW2, appH2) SaveRect:NSMakeRect(appX, appY, appW, appH)];
-            [sizeHistoryDict setObject:(id)newSH forKey:key];
-            [newSH release];
-        } else if (sh) {
-            SizeHistory *newSH = [[SizeHistory alloc] initWithCurRect:NSMakeRect(appX2, appY2, appW2, appH2) SaveRect:sh.savRect];
-            [sizeHistoryDict setObject:(id)newSH forKey:key];
-            [newSH release];
-        }
+        NSValue *saved = [windowHistory restoreWindow:window current:before];
+        if (!saved) return;
+        NSRect frame = saved.rectValue;
+        setWindowPos(window, frame.origin.x, frame.origin.y);
+        setWindowSize(window, frame.size.width, frame.size.height);
+        return;
     }
-    [key release];
+
+    CGFloat width = pos == 1 ? size.width : size.width / 2;
+    CGFloat x = pos == 3 ? origin.x + width : origin.x;
+    CGFloat y = [[screens objectAtIndex:0] frame].size.height - NSMaxY(scr);
+    setWindowPos(window, x, y);
+    setWindowSize(window, width, size.height);
+    // Apps can constrain their size. Record the frame they actually accepted.
+    if (getWindowSize(window, &appW, &appH) && getWindowPos(window, &appX, &appY))
+        [windowHistory recordWindow:window before:before after:NSMakeRect(appX, appY, appW, appH)];
 }
 
 static NSString* nameOfAxui(CFTypeRef ref) {
@@ -3420,7 +3399,7 @@ static int eventTapTries = 0;
 
         systemWideElement = AXUIElementCreateSystemWide();
         gestureWindow = [[GestureWindow alloc] init];
-        sizeHistoryDict = [[NSMutableDictionary alloc] init];
+        windowHistory = [[JTWindowHistory alloc] initWithCapacity:128];
         keyUtil = [[KeyUtility alloc] init];
 
         lastTwoFingerTime = lastThreeFingerTime = 0;
@@ -3892,6 +3871,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
 - (void) dealloc {
     stopDevices();
+    [windowHistory release];
     [trackpadStroke release];
     [mouseDrawing release];
     [super dealloc];
