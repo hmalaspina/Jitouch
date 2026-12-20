@@ -359,6 +359,7 @@ static NSString *PrefsFileTitle(NSString *path) {
 
 // Apply Jitouch preferences to the shared preview without linking the old settings model.
 @interface PrefsGesturePreview : GesturePreviewView
+@property (nonatomic, assign) NSTextField *hintLabel;
 @property (nonatomic, assign) NSTextField *fallbackLabel; // owned by the Add Mapping panel
 - (void)showGesture:(NSString *)name device:(int)device;
 - (void)selectionChanged:(NSPopUpButton *)popup;
@@ -384,7 +385,13 @@ static NSString *PrefsFileTitle(NSString *path) {
 }
 
 - (void)selectionChanged:(NSPopUpButton *)popup {
-    [self showGesture:popup.titleOfSelectedItem device:(int)popup.tag];
+    NSString *name = popup.titleOfSelectedItem;
+    [self showGesture:name device:(int)popup.tag];
+    NSString *fixed = [GestureCatalog fixedCommandForGesture:name device:(int)popup.tag];
+    if ([name isEqual:@"Four-Swipe-Left"] || [name isEqual:@"Four-Swipe-Right"])
+        self.hintLabel.stringValue = @"If macOS intercepts this swipe, change “Swipe between full-screen apps” in Trackpad → More Gestures.";
+    else
+        self.hintLabel.stringValue = fixed ? [NSString stringWithFormat:@"This gesture sets the command to “%@”.", fixed] : @"";
 }
 @end
 
@@ -1299,6 +1306,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (popup.numberOfItems != menu.numberOfItems)
         popup.menu = [[menu copy] autorelease];
 
+    NSOutlineView *outline = [self outlineViewForDevice:(int)popup.tag];
+    BOOL safari = [[[outline parentForItem:item] objectForKey:@"Application"] isEqual:@"Safari"];
+    for (NSString *title in @[@"Select Tab Above Cursor", @"Quick Tab Switching"]) {
+        // Keep existing bindings visible even if they came from an older catalog.
+        [popup.menu itemWithTitle:title].hidden = !safari && ![item[@"Command"] isEqual:title];
+    }
     NSString *path = item[@"OpenFilePath"];
     NSString *website = item[@"OpenURL"];
     if ([item[@"IsAction"] boolValue] && (path.length || website.length)) {
@@ -1860,7 +1873,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // name (autoreleased), or nil when the user cancels.
 - (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)unmapped appName:(NSString *)appName editing:(BOOL)editing {
     PrefsGesturePreview *preview = [[[PrefsGesturePreview alloc] initWithDevice:device] autorelease];
-    CGFloat previewHeight = NSHeight(preview.frame);
+    CGFloat previewHeight = NSHeight(preview.frame) + 32;
     addPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150 + previewHeight)
                                           styleMask:NSWindowStyleMaskTitled
                                             backing:NSBackingStoreBuffered
@@ -1882,7 +1895,14 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [addGesturePopup addItemsWithTitles:unmapped]; // first item selected by default
     [content addSubview:addGesturePopup];
 
-    [preview setFrameOrigin:NSMakePoint((NSWidth(content.bounds) - NSWidth(preview.frame)) / 2, 60)];
+    [preview setFrameOrigin:NSMakePoint((NSWidth(content.bounds) - NSWidth(preview.frame)) / 2, 92)];
+    NSTextField *hint = [NSTextField wrappingLabelWithString:@""];
+    hint.frame = NSMakeRect(16, 54, 348, 36);
+    hint.alignment = NSTextAlignmentCenter;
+    hint.font = [NSFont systemFontOfSize:12];
+    hint.textColor = NSColor.secondaryLabelColor;
+    [content addSubview:hint];
+    preview.hintLabel = hint;
     [content addSubview:preview];
     NSTextField *fallback = PrefsLabel(@"Applies to any gesture without a mapping.",
                                        NSMakeRect(20, NSMidY(preview.frame) - 10, 340, 20));
