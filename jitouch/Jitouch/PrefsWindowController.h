@@ -26,12 +26,14 @@
     NSButton *sidebarMagicMouseButton;
     NSButton *sidebarRecognitionButton;
 
-    // General tab controls
-    NSSegmentedControl *scAll;
-    NSButton *cbShowIcon;
+    // General tab controls. UI-1.5 (reversible essay): the three binary
+    // controls are NSSwitch toggles (state = NSControlStateValueOn/Off)
+    // instead of the prefpane's segmented control / checkboxes.
+    NSSwitch *swAll;
+    NSSwitch *swShowIcon;
     NSSlider *sdClickSpeed;
     NSSlider *sdSensitivity;
-    NSButton *cbCharRegTP;
+    NSSwitch *swCharRegTP;
     NSSlider *sdFingerSpacing;
     NSPopUpButton *loggingMode;
 

@@ -14,6 +14,11 @@
 //  mainTabView kept as the section container with its tab bar hidden
 //  (NSNoTabsBezelBorder); navigation is done through the sidebar only.
 //
+//  UI-1.5 (reversible essay): the General tab's three binary controls
+//  (Enable, Show menu bar icon, Character recognition) are NSSwitch toggles
+//  instead of the prefpane's segmented control / checkboxes. Wiring is
+//  unchanged (same globals, keys and actions); only the controls differ.
+//
 
 #import "PrefsWindowController.h"
 #import "Settings.h"
@@ -243,13 +248,20 @@ static NSTextField *PrefsLabel(NSString *title, NSRect frame) {
     return label;
 }
 
-static NSButton *PrefsCheckbox(NSString *title, NSRect frame, id target, SEL action) {
-    NSButton *button = [[[NSButton alloc] initWithFrame:frame] autorelease];
-    [button setButtonType:NSButtonTypeSwitch];
-    [button setTitle:title];
-    [button setTarget:target];
-    [button setAction:action];
-    return button;
+// UI-1.5 (reversible essay): NSSwitch factory for the General tab's binary
+// settings. Sized to its intrinsic content size (54x24 on this system) with
+// sizeToFit, trailing edge at rightEdgeX and vertically centered on centerY,
+// so the row layout stays stable whatever the exact intrinsic size is.
+static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL action) {
+    NSSwitch *sw = [[[NSSwitch alloc] initWithFrame:NSZeroRect] autorelease];
+    [sw sizeToFit];
+    NSRect frame = [sw frame];
+    frame.origin.x = rightEdgeX - frame.size.width;
+    frame.origin.y = centerY - floor(frame.size.height / 2.0);
+    [sw setFrame:frame];
+    [sw setTarget:target];
+    [sw setAction:action];
+    return sw;
 }
 
 static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int tickMarks, id target, SEL action) {
@@ -449,20 +461,22 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [container setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin];
     [view addSubview:container];
 
-    // Enable (segmented Off/On) — prefpane scAll
+    // Enable — prefpane scAll. UI-1.5 (reversible essay): the Off/On segmented
+    // control becomes an NSSwitch, trailing-aligned at the row's right edge
+    // like the two switch rows below (placement choice, see PrefsSwitch).
     [container addSubview:PrefsLabel(@"Enable:", NSMakeRect(20, 258, 130, 22))];
-    scAll = [[[NSSegmentedControl alloc] initWithFrame:NSMakeRect(160, 256, 90, 24)] autorelease];
-    [scAll setSegmentCount:2];
-    [scAll setLabel:@"Off" forSegment:0];
-    [scAll setLabel:@"On" forSegment:1];
-    [scAll setTrackingMode:NSSegmentSwitchTrackingSelectOne];
-    [scAll setTarget:self];
-    [scAll setAction:@selector(change:)];
-    [container addSubview:scAll];
+    swAll = PrefsSwitch(420, 269, self, @selector(change:));
+    [container addSubview:swAll];
 
-    // Show menu bar icon — prefpane cbShowIcon
-    cbShowIcon = PrefsCheckbox(@"Show menu bar icon", NSMakeRect(20, 218, 400, 22), self, @selector(change:));
-    [container addSubview:cbShowIcon];
+    // Show menu bar icon — prefpane cbShowIcon. UI-1.5: the checkbox becomes a
+    // plain label + an NSSwitch (a switch carries no title of its own). The
+    // label sits at x=40, where the checkbox title used to start; the switch
+    // is trailing-aligned at x=420, the old checkbox frame's right edge.
+    NSTextField *showIconLabel = PrefsLabel(@"Show menu bar icon", NSMakeRect(40, 218, 320, 22));
+    [showIconLabel setAlignment:NSTextAlignmentLeft];
+    [container addSubview:showIconLabel];
+    swShowIcon = PrefsSwitch(420, 229, self, @selector(change:));
+    [container addSubview:swShowIcon];
 
     // Click speed — prefpane sdClickSpeed (slider = 0.5 - clickSpeed)
     [container addSubview:PrefsLabel(@"Click speed:", NSMakeRect(20, 180, 130, 22))];
@@ -478,9 +492,13 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [sdSensitivity setAllowsTickMarkValuesOnly:YES];
     [container addSubview:sdSensitivity];
 
-    // Character recognition (trackpad) — prefpane cbTrackpad
-    cbCharRegTP = PrefsCheckbox(@"Character recognition (trackpad)", NSMakeRect(20, 102, 400, 22), self, @selector(change:));
-    [container addSubview:cbCharRegTP];
+    // Character recognition (trackpad) — prefpane cbTrackpad. UI-1.5: same
+    // label + NSSwitch pattern as the "Show menu bar icon" row above.
+    NSTextField *charRegLabel = PrefsLabel(@"Character recognition (trackpad)", NSMakeRect(40, 102, 320, 22));
+    [charRegLabel setAlignment:NSTextAlignmentLeft];
+    [container addSubview:charRegLabel];
+    swCharRegTP = PrefsSwitch(420, 113, self, @selector(change:));
+    [container addSubview:swCharRegTP];
 
     // Finger spacing (index-ring distance) — prefpane indexRing
     [container addSubview:PrefsLabel(@"Finger spacing:", NSMakeRect(20, 64, 130, 22))];
@@ -1756,11 +1774,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Sync UI <-> globals
 
 - (void)syncUIFromSettings {
-    [scAll setSelectedSegment:enAll ? 1 : 0];
-    [cbShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
+    [swAll setState:enAll ? NSControlStateValueOn : NSControlStateValueOff];
+    [swShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
     [sdClickSpeed setFloatValue:0.5f - clickSpeed];
     [sdSensitivity setFloatValue:stvt];
-    [cbCharRegTP setState:enCharRegTP ? NSControlStateValueOn : NSControlStateValueOff];
+    [swCharRegTP setState:enCharRegTP ? NSControlStateValueOn : NSControlStateValueOff];
     [sdFingerSpacing setFloatValue:charRegIndexRingDistance];
     [loggingMode selectItemWithTag:logLevel];
     [self updateEnabledState];
@@ -1776,8 +1794,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Actions
 
 - (IBAction)change:(id)sender {
-    if (sender == scAll) {
-        int value = (int)[sender selectedSegment];
+    if (sender == swAll) {
+        int value = ([sender state] == NSControlStateValueOn) ? 1 : 0;
         enAll = value;
         [settings setObject:@(value) forKey:@"enAll"];
         [Settings setKey:@"enAll" withInt:value];
@@ -1785,7 +1803,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
             turnOffGestures();
         [self updateEnabledState];
         [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
-    } else if (sender == cbShowIcon) {
+    } else if (sender == swShowIcon) {
         int value = ([sender state] == NSControlStateValueOn) ? 1 : 0;
         [settings setObject:@(value) forKey:@"ShowIcon"]; // refreshMenu reads the dict
         [Settings setKey:@"ShowIcon" withInt:value];
@@ -1796,7 +1814,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     } else if (sender == sdSensitivity) {
         stvt = [sender floatValue];
         [Settings setKey:@"Sensitivity" with:@(stvt)];
-    } else if (sender == cbCharRegTP) {
+    } else if (sender == swCharRegTP) {
         enCharRegTP = ([sender state] == NSControlStateValueOn) ? 1 : 0;
         [settings setObject:@(enCharRegTP) forKey:@"enCharRegTP"];
         [Settings setKey:@"enCharRegTP" withInt:enCharRegTP];
