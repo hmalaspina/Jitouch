@@ -48,11 +48,6 @@ extern NSMutableArray *trackpadCommands;
 extern NSMutableArray *magicMouseCommands;
 extern NSMutableArray *recognitionCommands;
 
-extern BOOL hasloaded;
-
-extern BOOL isPrefPane;
-
-
 @interface Settings : NSObject
 
 // Callback threads may keep the returned mapping for their autorelease pool.
@@ -60,12 +55,10 @@ extern BOOL isPrefPane;
                           gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned;
 + (void)loadSettings;
 
-+ (void)noteSettingsUpdated2;
 + (void)setKey:(NSString*)aKey withInt:(int)aValue;
 
 + (void)setKey:(NSString*)aKey with:(id)aValue;
 + (NSArray *)defaultCommandsForDevice:(int)device;
-+ (void)loadSettings:(id)sender;
 + (void)loadSettings2:(NSDictionary*)newSettings;
 
 @end

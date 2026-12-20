@@ -20,7 +20,9 @@ open build/Build/Products/Release/Jitouch.app
 
 1. Click the Jitouch menu bar icon and choose **Open Preferences…**.
 2. In **General**, click **Open Settings…** and allow Jitouch to control your Mac under **System & App Protection Override** (**Accessibility** on macOS 27.0–27.2). If it’s missing, click **Show in Finder** in Jitouch and drag the selected app into the list.
-3. Hover over a gesture to preview it, or click **+** to add a mapping.
+3. Hover over a gesture to preview it. Click **+** to add one or double-click its name to change it. Click an app’s gesture count to enable or disable all its mappings.
+
+To calibrate character recognition, choose **General → Finger spacing → Calibrate…** and follow the two tapping exercises.
 
 To start Jitouch automatically, turn on **General → Launch at login**. Keep the app in a permanent location such as Applications before enabling it.
 

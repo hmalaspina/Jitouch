@@ -2,10 +2,7 @@
 //  PrefsWindowController.m
 //  Jitouch
 //
-//  In-app preferences window (Phase A).
-//  Control <-> setting mappings replicate the prefpane
-//  (see prefpane/JitouchPref.m 'change:' / 'mainViewDidLoad' and Base.lproj/JitouchPref.xib).
-//
+//  Jitouch preferences, built programmatically with AppKit.
 //  MRC (non-ARC): controls are autoreleased then retained by the view hierarchy.
 //  The controller retains its window across close and reopen.
 //
@@ -15,17 +12,16 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import "Settings.h"
 #import "GestureCatalog.h"
-#import "../../prefpane/GesturePreviewView.h"
+#import "GesturePreviewView.h"
 #import "Gesture.h"
 #import "JitouchAppDelegate.h"
 #import "KeyUtility.h" // C6a: codeToChar: fallback for the shortcut display string
 
-// Slider ranges replicated from prefpane/Base.lproj/JitouchPref.xib
 #define kClickSpeedSliderMin    0.1f    // XIB: min 0.1, max 0.4, 11 tick marks
 #define kClickSpeedSliderMax    0.4f
 #define kSensitivitySliderMin   4.0f    // XIB: min 4, max 10, 10 tick marks
 #define kSensitivitySliderMax   10.0f
-// Finger spacing: prefpane slider was 10..45 (value/100). Here a direct float
+// Normalized trackpad width with a slider
 // range covering the default 0.33 and custom values (e.g. 0.15).
 #define kFingerSpacingSliderMin 0.05f
 #define kFingerSpacingSliderMax 0.6f
@@ -55,7 +51,7 @@
 #pragma mark - Shortcut capture field (C6a, private to this file)
 
 // NSTextField subclass that captures a keyboard shortcut through the
-// responder chain — NO event tap: the prefpane's global CGEventTap
+// responder chain — NO event tap: a global CGEventTap
 // (KeyTextView becomeFirstResponder) is deliberately NOT reproduced here,
 // because in the app it could interfere with the gesture engine's own taps.
 // The field becomes first responder when the capture panel opens and captures
@@ -64,7 +60,7 @@
 // shortcut-recorder pattern). flagsChanged: live-displays the modifiers
 // currently held. Modifier-only presses are ignored; any other key records
 // keyCode + device-independent modifierFlags and displays the capture string
-// in the prefpane format (prefpane/KeyTextView.m handleEventKeyCode:flags:).
+// in the existing mapping format.
 @interface ShortcutCaptureField : NSTextField {
     unsigned short capturedKeyCode;
     NSUInteger capturedModifierFlags;
@@ -139,7 +135,7 @@
     return [super performKeyEquivalent:event];
 }
 
-// Live display of the modifiers currently held (prefpane order ⌃ ⌥ ⇧ ⌘).
+// Live display of the modifiers currently held (order ⌃ ⌥ ⇧ ⌘).
 // Never sets hasCapture: a modifier alone is not a valid shortcut — only a
 // real key capture does. When no modifier is held, restores the captured
 // string (or the placeholder if nothing was captured yet).
@@ -167,13 +163,13 @@
     [super dealloc];
 }
 
-// Builds the capture string in the prefpane format: modifiers in the order
+// Builds the capture string for the command menu: modifiers in the order
 // ⌃ ⌥ ⇧ ⌘ (Control, Option, Shift, Command), then the special key name by
 // keyCode (arrows, return, tab, ...), or the key's character for normal keys.
 // The character comes from the event (charactersIgnoringModifiers: layout-
-// aware, the modern equivalent of the prefpane's UCKeyTranslate — KeyUtility's
+// aware, using UCKeyTranslate — KeyUtility's
 // codeToChar: is US-layout-hardcoded with a numeric fallback, so it is only
-// the last-resort fallback here), capitalized like the prefpane.
+// the last-resort fallback here), capitalized for display.
 - (NSString *)displayStringForEvent:(NSEvent *)event {
     NSMutableString *display = [NSMutableString string];
     NSUInteger flags = capturedModifierFlags;
@@ -559,8 +555,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     return slider;
 }
 
-// Derives the display name of an .app bundle, replicating the prefpane's
-// fallback chain (prefpane/ApplicationButton.m addApplication:): localized
+// Derives the display name of an .app bundle, using the following fallback chain: localized
 // CFBundleDisplayName, then infoDictionary CFBundleDisplayName, CFBundleName,
 // CFBundleExecutable. Returns nil for unreadable bundles (callers skip them).
 static NSString *PrefsAppDisplayName(NSString *path) {
@@ -576,7 +571,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (!displayName)
         displayName = [infoDict objectForKey:@"CFBundleExecutable"];
     if (displayName && [displayName isEqualToString:@"RDC"])
-        displayName = @"Remote Desktop Connection"; // prefpane workaround
+        displayName = @"Remote Desktop Connection";
     return displayName;
 }
 
@@ -1715,9 +1710,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // Removes the selected row of the emitting tab. The device is identified by
 // the button's tag (0/1/2), so a single action serves all three tabs. A
 // gesture row removes its gesture->command mapping (C4a); an app row removes
-// the WHOLE app rule with all its gestures (C5b), like the prefpane's
-// removeCommand: (level 0 -> removeObject: of the app dict). No special guard
-// on "All Applications": the prefpane allows deleting any app row, and the
+// the whole app rule along with its gestures.
+// Any app row can be deleted, including "All Applications", and the
 // engine fallback becoming inoperative is the user's choice. Empty selections
 // are ignored (the button is disabled in that case anyway).
 - (IBAction)removeCommand:(id)sender {
@@ -1838,10 +1832,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
     NSString *prefsKey = [self prefsKeyForDevice:device];
 
-    // Sorted insertion by allGestures index, same algorithm as the prefpane
-    // (TrackpadTab.m commitCommandSheet:): scan the existing gestures and
-    // insert before the first one whose allGestures index is greater than
-    // the new gesture's; append at the end when there is none.
+    // Keep mappings in catalog order.
     NSArray *allGestures = [GestureCatalog gesturesForDevice:device];
     NSUInteger newGestureIndex = [allGestures indexOfObject:gestureName];
     NSUInteger j, count2 = [newGestures count];
@@ -1858,7 +1849,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [self expandDeviceOutlines];
     [self updateMappingButtons];
 
-    // Select the new row and scroll it into view (prefpane behavior), so the
+    // Select the new row and scroll it into view, so the
     // user can immediately pick a command with the Command popup (C3).
     NSInteger newRow = [outlineView rowForItem:[newGestures objectAtIndex:j]];
     if (newRow >= 0) {
@@ -2001,7 +1992,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // Adds an application rule to the emitting tab's device (button tag 0/1/2,
 // single action for all three tabs). Always enabled: no selection needed.
 // Runs one modal panel to pick the application, then appends the new app dict
-// at the END of the device array (the prefpane appends; apps are not sorted)
+// at the END of the device array (apps are not sorted)
 // through the usual C3 edit pattern.
 - (IBAction)addApplication:(id)sender {
     int device = (int)[sender tag];
@@ -2084,7 +2075,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     // Candidates: "All Applications" first (the engine fallback rule — the
     // only way to re-create it after deletion, since it is neither Finder nor
     // in /Applications; empty Path like the default trees), then Finder
-    // (fixed name/path, like the prefpane), then the /Applications bundles
+    // (fixed name/path), then the /Applications bundles
     // sorted case-insensitively by display name. Same exclusion rule for all:
     // names already present in the device tree are skipped.
     NSMutableArray *candidates = [NSMutableArray array];
@@ -2221,9 +2212,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // Restores the default commands tree of the emitting tab's device (button
 // tag 0/1/2, single action for all three tabs; always enabled). Asks for
 // confirmation with a warning NSAlert sheet on the preferences window
-// (prefpane pattern: "Restore default settings?" with OK/Cancel). On OK only,
+// ("Restore default settings?" with OK/Cancel). On OK only,
 // the device's commands array is replaced by the default tree; the general
-// settings are NOT touched (per-tab restore, like the prefpane).
+// settings are NOT touched.
 - (IBAction)restoreDefaults:(id)sender {
     int device = (int)[sender tag];
     NSOutlineView *outlineView = [self outlineViewForDevice:device];
@@ -2288,7 +2279,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 // If focus has left the field, Cmd-W still reaches the menu and
 // windowShouldClose: ends the modal loop cleanly (safety net).
 //
-// Returns an autoreleased {Command, ModifierFlags, KeyCode} dict (prefpane
+// Returns an autoreleased {Command, ModifierFlags, KeyCode} dict (legacy
 // "shortcut" branch format), or nil when the user cancels or captured nothing.
 //
 // Known limitations — combos that CANNOT be captured because the OS handles
@@ -2447,7 +2438,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)updateEnabledState {
-    // Mirrors prefpane -enUpdated: sliders are only meaningful when Jitouch is on.
+    // Tracking sliders are only meaningful when Jitouch is on.
     BOOL enabled = (enAll != 0);
     [sdClickSpeed setEnabled:enabled];
     [sdSensitivity setEnabled:enabled];
@@ -2486,9 +2477,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         logLevel = (int)[[sender selectedItem] tag];
         [Settings setKey:@"LogLevel" withInt:logLevel];
     }
-    // Applies immediately: the gesture engine reads the globals directly.
-    // Also keeps any open prefpane in sync (same as prefpane's noteSettingsUpdated).
-    [Settings noteSettingsUpdated2];
 }
 
 #pragma mark - Show

@@ -2,7 +2,7 @@
 #import <ServiceManagement/ServiceManagement.h>
 #import "GestureCatalog.h"
 #import "GestureView.h"
-#import "../../prefpane/GesturePreviewView.h"
+#import "GesturePreviewView.h"
 #import "PrefsWindowController.h"
 // Include the implementation to exercise the private callbacks without a live tap.
 #import "Gesture.m"
@@ -34,13 +34,6 @@ static void testPreferences(void) {
 @interface JitouchAppDelegate (TestActions)
 - (void)switchChange:(id)sender;
 @end
-@interface TestMenuDelegate : JitouchAppDelegate
-@end
-@implementation TestMenuDelegate
-// Do not broadcast test state to a running preference pane.
-- (void)saveSettings { [Settings setKey:@"enAll" withInt:enAll]; }
-@end
-
 static void testDisabledInput(void) {
     CGEventRef event = CGEventCreate(NULL);
     assert(event);
@@ -72,7 +65,7 @@ static void testMenuSync(void) {
     [NSApplication sharedApplication];
     [Settings setKey:@"ShowIcon" withInt:0];
     enAll = 1;
-    TestMenuDelegate *delegate = [[[TestMenuDelegate alloc] init] autorelease];
+    JitouchAppDelegate *delegate = [[[JitouchAppDelegate alloc] init] autorelease];
     PrefsWindowController *controller = [PrefsWindowController sharedController];
     @autoreleasepool { [controller loadWindow]; }
     NSSwitch *toggle = [controller valueForKey:@"swAll"];

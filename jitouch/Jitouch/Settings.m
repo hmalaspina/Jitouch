@@ -47,25 +47,7 @@ NSMutableArray *trackpadCommands;
 NSMutableArray *magicMouseCommands;
 NSMutableArray *recognitionCommands;
 
-BOOL hasloaded;
-
-BOOL isPrefPane;
-
-
 @implementation Settings
-
-
-+ (void)noteSettingsUpdated2 {
-    @autoreleasepool {
-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"My Notification2"
-                                                                   object: @"com.jitouch.Jitouch.PrefpaneTarget2"
-                                                                 userInfo: @{
-     @"enAll": [NSNumber numberWithInt:enAll]
-     }
-                                                       deliverImmediately: YES];
-    }
-}
-
 
 // Keep the in-memory source used by mapping edits in sync with CFPreferences.
 + (void)setKey:(NSString *)key withInt:(int)value {
@@ -214,10 +196,8 @@ BOOL isPrefPane;
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     for (NSDictionary *app in commands) {
         NSString *name = app[@"Application"];
-        if (!isPrefPane) {
-            if ([name isEqualToString:@"Chrome"]) name = @"Google Chrome";
-            if ([name isEqualToString:@"Word"]) name = @"Microsoft Word";
-        }
+        if ([name isEqualToString:@"Chrome"]) name = @"Google Chrome";
+        if ([name isEqualToString:@"Word"]) name = @"Microsoft Word";
         NSMutableDictionary *gestures = [NSMutableDictionary dictionary];
         for (NSDictionary *entry in app[@"Gestures"])
             gestures[entry[@"Gesture"]] = [[entry copy] autorelease];
@@ -259,15 +239,6 @@ BOOL isPrefPane;
     [self loadSettings2:values];
     [values release];
     [saved release];
-}
-
-+ (void)loadSettings:(id)sender {
-    @synchronized(sender) {
-        if (hasloaded)
-            return;
-        [Settings loadSettings];
-        hasloaded = YES;
-    }
 }
 
 @end

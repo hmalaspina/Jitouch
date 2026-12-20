@@ -3,7 +3,6 @@
 //  Jitouch
 //
 //  Shared catalog of gestures and commands per device (Phase B, C1).
-//  Lists copied verbatim from the prefpane (see GestureCatalog.h).
 //
 
 #import "GestureCatalog.h"
@@ -22,7 +21,6 @@
 + (NSArray<NSString *> *)gesturesForDevice:(int)device {
     switch (device) {
         case TRACKPAD:
-            // prefpane/TrackpadTab.m allGestures (commented-out entries excluded)
             return [NSArray arrayWithObjects:
                     @"One-Fix Left-Tap",
                     @"One-Fix Right-Tap",
@@ -60,7 +58,6 @@
                     nil];
 
         case MAGICMOUSE:
-            // prefpane/MagicMouseTab.m allGestures
             return [NSArray arrayWithObjects:
                     @"Middle-Fix Index-Near-Tap",
                     @"Middle-Fix Index-Far-Tap",
@@ -86,7 +83,6 @@
                     nil];
 
         case CHARRECOGNITION:
-            // prefpane/RecognitionTab.m allGestures
             return [NSArray arrayWithObjects:
                     @"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"J", @"K", @"L", @"M", @"N", @"O", @"P", @"Q", @"R", @"S", @"T", @"U", @"V", @"W", @"X", @"Y", @"Z",
                     @"Up", @"Down",
@@ -105,7 +101,6 @@
 + (NSArray<NSString *> *)commandsForDevice:(int)device {
     switch (device) {
         case TRACKPAD:
-            // prefpane/TrackpadTab.m builtinCommands (base list, before per-app filtering)
             return [NSArray arrayWithObjects:
                     @"Previous Tab",
                     @"Next Tab",
@@ -152,7 +147,6 @@
                     nil];
 
         case MAGICMOUSE:
-            // prefpane/MagicMouseTab.m builtinCommands (base list, before per-app filtering)
             return [NSArray arrayWithObjects:
                     @"Previous Tab",
                     @"Next Tab",
@@ -200,7 +194,6 @@
                     nil];
 
         case CHARRECOGNITION:
-            // prefpane/RecognitionTab.m builtinCommands (base list)
             return [NSArray arrayWithObjects:
                     @"New Tab",
                     @"Close / Close Tab",
