@@ -299,6 +299,13 @@
 
 @end
 
+static NSString *const PrefsOpenFileCommand = @"Open File...";
+static const NSInteger PrefsFileTargetTag = 1001;
+
+static NSString *PrefsFileTitle(NSString *path) {
+    return [NSString stringWithFormat:@"Open \"%@\"", path.lastPathComponent];
+}
+
 // Each device keeps its own menu of built-in actions and captured shortcuts.
 // Popups take a copy so selecting a command only changes that gesture.
 @interface PrefsCommandColumn : NSTableColumn
@@ -1016,6 +1023,30 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                                 @"KeyCode": item[@"KeyCode"] ?: @0};
 }
 
+// The target belongs to this row only. Remove it before reusing a popup.
+- (void)configureCommandPopup:(NSPopUpButton *)popup menu:(NSMenu *)menu mapping:(NSDictionary *)item {
+    NSMenuItem *oldTarget = [popup.menu itemWithTag:PrefsFileTargetTag];
+    if (oldTarget) [popup.menu removeItem:oldTarget];
+    if (popup.numberOfItems != menu.numberOfItems)
+        popup.menu = [[menu copy] autorelease];
+
+    NSString *path = item[@"OpenFilePath"];
+    if ([item[@"IsAction"] boolValue] && path.length) {
+        NSInteger index = [popup indexOfItemWithTitle:PrefsOpenFileCommand];
+        NSMenuItem *target = [popup.menu insertItemWithTitle:PrefsFileTitle(path)
+                                                     action:NULL keyEquivalent:@"" atIndex:index + 1];
+        target.tag = PrefsFileTargetTag;
+        [popup selectItem:target];
+        popup.toolTip = path;
+    } else {
+        NSString *title = item[@"Command"];
+        // Older builds saved the picker label itself without a target.
+        BOOL valid = title && ![title isEqual:PrefsOpenFileCommand] && [menu itemWithTitle:title];
+        [popup selectItemWithTitle:valid ? title : @"-"];
+        popup.toolTip = popup.titleOfSelectedItem;
+    }
+}
+
 // A cell wrapper lets AppKit resize columns without stretching the switch.
 - (NSView *)outlineView:(NSOutlineView *)outline viewForTableColumn:(NSTableColumn *)column item:(id)item {
     NSArray *gestures = item[@"Gestures"];
@@ -1098,12 +1129,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     } else if (isCommand) {
         NSPopUpButton *popup = cell.subviews.firstObject;
         NSMenu *menu = [(PrefsCommandColumn *)column commands];
-        if (popup.numberOfItems != menu.numberOfItems)
-            popup.menu = [[menu copy] autorelease];
-        NSString *title = item[@"Command"];
-        [popup selectItemWithTitle:(title && [menu itemWithTitle:title]) ? title : @"-"];
+        [self configureCommandPopup:popup menu:menu mapping:item];
         popup.accessibilityLabel = [NSString stringWithFormat:@"Command for %@", gesture];
-        popup.toolTip = popup.titleOfSelectedItem;
     } else {
         NSSwitch *toggle = cell.subviews.firstObject;
         toggle.state = [item[@"Enable"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1168,6 +1195,21 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                                                        error:NULL];
 }
 
+- (NSString *)chooseFileForPath:(NSString *)path {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message = @"Choose an application, file, or folder to open with this gesture.";
+    panel.prompt = @"Choose";
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = YES;
+    panel.treatsFilePackagesAsDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    if (!directory.length || ![[NSFileManager defaultManager] fileExistsAtPath:directory])
+        directory = @"/Applications";
+    panel.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
+    return [panel runModal] == NSModalResponseOK ? panel.URL.path : nil;
+}
+
 - (void)editMapping:(NSControl *)sender {
     // Resolve the current row on click. Views can be reused after scrolling,
     // reordering or expanding applications, independently of the selection.
@@ -1179,40 +1221,35 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (!item || item[@"Gestures"]) return;
 
     NSString *prefsKey = [self prefsKeyForDevice:device];
-    NSArray *commands = [self commandsForOutlineView:outlineView];
+    // Keep the row alive if a settings notification arrives during a modal panel.
+    NSArray *commands = [[[self commandsForOutlineView:outlineView] retain] autorelease];
     BOOL isCommand = [sender isKindOfClass:[NSPopUpButton class]];
     id newValue = nil;
-    BOOL wantsShortcut = NO;
-    NSString *shortcutDisplay = nil;
-    NSUInteger shortcutFlags = 0;
-    unsigned short shortcutKeyCode = 0;
+    NSString *filePath = nil;
+    NSDictionary *shortcut = nil;
     if (isCommand) {
-        NSMenuItem *selected = [(NSPopUpButton *)sender selectedItem];
+        NSPopUpButton *popup = (NSPopUpButton *)sender;
+        NSMenuItem *selected = popup.selectedItem;
         if (!selected || selected.isSeparatorItem) return;
         NSString *title = selected.title;
-        NSDictionary *shortcutInfo = selected.representedObject;
         newValue = title.length ? title : @"-";
-        // C6a fix: clicking a dynamic shortcut item re-applies its combo as a
-        // REAL shortcut (IsAction=NO + flags + keyCode) instead of storing a
-        // broken action — the menu doubles as a clickable history of known
-        // combos. "Shortcut…" still opens the capture panel.
-        if (shortcutInfo != nil && [shortcutInfo objectForKey:@"Command"] != nil) {
-            wantsShortcut = YES;
-            shortcutDisplay = [shortcutInfo objectForKey:@"Command"];
-            shortcutFlags = [[shortcutInfo objectForKey:@"ModifierFlags"] unsignedIntegerValue];
-            shortcutKeyCode = [[shortcutInfo objectForKey:@"KeyCode"] unsignedShortValue];
-        } else if ([title isEqualToString:@"Shortcut…"]) {
-            NSDictionary *capture = [self runShortcutCapturePanelForGestureName:item[@"Gesture"]];
-            if (capture == nil) {
-                NSPopUpButton *popup = (NSPopUpButton *)sender;
-                NSString *previous = item[@"Command"];
-                [popup selectItemWithTitle:(previous && [popup itemWithTitle:previous]) ? previous : @"-"];
-                return;
+        BOOL chooseFile = [title isEqual:PrefsOpenFileCommand] || selected.tag == PrefsFileTargetTag;
+        if (chooseFile || [title isEqual:@"Shortcut…"]) {
+            // Restore the saved selection before the modal loop. Cancelling leaves it intact.
+            PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
+            [self configureCommandPopup:popup menu:column.commands mapping:item];
+            if (chooseFile) {
+                filePath = [self chooseFileForPath:item[@"OpenFilePath"]];
+                if (!filePath.length) return;
+                newValue = PrefsFileTitle(filePath);
+            } else {
+                shortcut = [self runShortcutCapturePanelForGestureName:item[@"Gesture"]];
+                if (!shortcut) return;
             }
-            wantsShortcut = YES;
-            shortcutDisplay = [capture objectForKey:@"Command"];
-            shortcutFlags = [[capture objectForKey:@"ModifierFlags"] unsignedIntegerValue];
-            shortcutKeyCode = [[capture objectForKey:@"KeyCode"] unsignedShortValue];
+            if (commands != [self commandsForOutlineView:outlineView]) return;
+        } else {
+            // Previously captured shortcuts carry their key code and modifiers.
+            shortcut = selected.representedObject;
         }
     } else {
         newValue = @([(NSSwitch *)sender state] == NSControlStateValueOn);
@@ -1226,28 +1263,18 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         return;
 
     // Apply the edit on a deep mutable copy (see mutableCommandTreeCopy:).
-    [[commands retain] autorelease]; // keep the old tree alive across the swap
     NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
     if (newCommands == nil)
         return;
     NSMutableDictionary *newGesture = [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] objectAtIndex:gestureIndex];
     if (isCommand) {
-        if (wantsShortcut) {
-            // C6a: keyboard shortcut, prefpane "shortcut" branch format
-            // (commitCommandSheet:). Enable is left unchanged.
-            [newGesture setObject:shortcutDisplay forKey:@"Command"];
-            [newGesture setObject:[NSNumber numberWithBool:NO] forKey:@"IsAction"];
-            [newGesture setObject:[NSNumber numberWithUnsignedInteger:shortcutFlags] forKey:@"ModifierFlags"];
-            [newGesture setObject:[NSNumber numberWithUnsignedShort:shortcutKeyCode] forKey:@"KeyCode"];
-        } else {
-            [newGesture setObject:newValue forKey:@"Command"];
-            // Popup entries are actions; the prefpane stores them with IsAction=YES.
-            [newGesture setObject:[NSNumber numberWithBool:YES] forKey:@"IsAction"];
-            // C6a: clear shortcut residue when switching back to an action
-            // (the prefpane's action branch stores 0/0 as well).
-            [newGesture setObject:[NSNumber numberWithUnsignedInteger:0] forKey:@"ModifierFlags"];
-            [newGesture setObject:[NSNumber numberWithUnsignedShort:0] forKey:@"KeyCode"];
-        }
+        [newGesture removeObjectForKey:@"OpenFilePath"];
+        [newGesture removeObjectForKey:@"OpenURL"];
+        if (filePath) newGesture[@"OpenFilePath"] = filePath;
+        newGesture[@"Command"] = shortcut[@"Command"] ?: newValue;
+        newGesture[@"IsAction"] = @(shortcut == nil);
+        newGesture[@"ModifierFlags"] = shortcut[@"ModifierFlags"] ?: @0;
+        newGesture[@"KeyCode"] = shortcut[@"KeyCode"] ?: @0;
     } else {
         [newGesture setObject:newValue forKey:@"Enable"];
     }
@@ -1261,7 +1288,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         if ([outlineView isItemExpanded:commands[i]]) [expanded addIndex:i];
     NSIndexSet *selection = [[outlineView.selectedRowIndexes copy] autorelease];
     NSPoint origin = outlineView.visibleRect.origin;
-    if (wantsShortcut) {
+    if (shortcut) {
         PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
         [self rememberShortcut:newGesture inMenu:column.commands];
     }
@@ -1460,8 +1487,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     // New gesture dict: same keys as the prefpane's action branch
     // (TrackpadTab.m commitCommandSheet:). The command stays "-" until the
-    // user picks one with the existing Command popup (C3); keyboard shortcuts
-    // and Open File/URL are C6.
+    // user picks one with the Command popup.
     NSMutableDictionary *newGesture = [NSMutableDictionary dictionaryWithObjectsAndKeys:
                                        gestureName, @"Gesture",
                                        @"-", @"Command",

@@ -141,6 +141,72 @@ static void testGesturePreviews(void) {
     puts("PASS gesture previews: all devices, popup changes, drawing, fallback and hover cleanup");
 }
 
+// Exercise the real table controls, substituting only the user's file choice.
+@interface TestFilePreferences : PrefsWindowController
+@property (copy) NSString *choice;
+@end
+@implementation TestFilePreferences
+- (NSString *)chooseFileForPath:(NSString *)path { return self.choice; }
+- (void)dealloc {
+    [_choice release];
+    [super dealloc];
+}
+@end
+
+static NSPopUpButton *commandPopup(NSOutlineView *outline) {
+    NSInteger column = [outline columnWithIdentifier:@"Command"];
+    NSView *cell = [outline viewAtColumn:column row:1 makeIfNecessary:YES];
+    NSPopUpButton *popup = cell.subviews.firstObject;
+    assert([popup isKindOfClass:NSPopUpButton.class] && [outline rowForView:popup] == 1);
+    return popup;
+}
+
+static void selectCommand(NSOutlineView *outline, NSString *title) {
+    NSPopUpButton *popup = commandPopup(outline);
+    assert([popup itemWithTitle:title]);
+    [popup selectItemWithTitle:title];
+    assert([popup sendAction:popup.action to:popup.target]);
+}
+
+static void testOpenFile(void) {
+    TestFilePreferences *controller = [[[TestFilePreferences alloc] initWithWindow:nil] autorelease];
+    [controller loadWindow];
+    NSArray *keys = @[@"TrackpadCommands", @"MagicMouseCommands", @"RecognitionCommands"];
+    NSArray *views = @[@"trackpadOutlineView", @"magicMouseOutlineView", @"recognitionOutlineView"];
+    NSString *app = @"/System/Applications/System Settings.app";
+    for (int device = TRACKPAD; device <= CHARRECOGNITION; device++) {
+        NSArray *tree = @[@{@"Application": @"All Applications", @"Gestures": @[
+            @{@"Gesture": @"Test", @"Command": @"Open File...", @"Enable": @1, @"IsAction": @YES}
+        ]}];
+        [Settings setKey:keys[device] with:tree];
+        [Settings loadSettings2:settings];
+        [[controller valueForKey:@"mainTabView"] selectTabViewItemAtIndex:device + 1];
+        [controller refreshFromSettingsIncludingMappings:YES];
+        NSOutlineView *outline = [controller valueForKey:views[device]];
+        assert([commandPopup(outline).titleOfSelectedItem isEqual:@"-"]);
+        controller.choice = app;
+        selectCommand(outline, @"Open File...");
+        [Settings loadSettings];
+        [controller refreshFromSettingsIncludingMappings:YES];
+        NSDictionary *entry = [Settings mappingForDevice:device application:nil gesture:@"Test" includeUnassigned:YES];
+        assert([entry[@"OpenFilePath"] isEqual:app] && [entry[@"IsAction"] boolValue]);
+        assert([entry[@"Command"] isEqual:@"Open \"System Settings.app\""]);
+        assert([commandPopup(outline).toolTip isEqual:app]);
+        controller.choice = nil;
+        selectCommand(outline, @"Open File...");
+        assert([commandPopup(outline).titleOfSelectedItem isEqual:entry[@"Command"]]);
+        assert([[outline itemAtRow:1] isEqual:entry]);
+        controller.choice = @"/tmp/Document with spaces.pdf";
+        selectCommand(outline, @"Open File...");
+        assert([[outline itemAtRow:1][@"OpenFilePath"] isEqual:controller.choice]);
+        selectCommand(outline, @"Launch Finder");
+        assert(![outline itemAtRow:1][@"OpenFilePath"]);
+        assert(![commandPopup(outline) itemWithTitle:entry[@"Command"]]);
+    }
+    [controller.window close];
+    puts("PASS Open File on all devices: app, reload, cancel, replace and clear");
+}
+
 static NSArray *mappingTree(NSString *action) {
     return @[
         @{@"Application": @"All Applications", @"Gestures": @[
@@ -262,6 +328,7 @@ int main(void) {
         testDisabledInput();
         testMenuSync();
         testGesturePreviews();
+        testOpenFile();
         testConcurrentMappings();
         testWindows();
         testFrames();

@@ -712,6 +712,30 @@ static void dispatchCommand(NSString *gesture, int device) {
 }
 
 
+static void openGestureTarget(NSString *path) {
+    BOOL opened = NO;
+    if (path.length && [[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSString *extension = path.pathExtension;
+        if ([extension isEqualToString:@"scpt"] || [extension isEqualToString:@"scptd"]) {
+            // Preserve script actions, passing the path as one literal argument.
+            opened = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/osascript"]
+                                                arguments:@[url.path] error:NULL terminationHandler:nil] != nil;
+        } else {
+            opened = [[NSWorkspace sharedWorkspace] openURL:url];
+        }
+    }
+    if (!opened) {
+        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = [NSString stringWithFormat:@"Can't open \"%@\"", path];
+        NSWindow *window = NSApp.mainWindow;
+        if (window && !window.attachedSheet)
+            [alert beginSheetModalForWindow:window completionHandler:nil];
+        else
+            [alert runModal];
+    }
+}
+
 static void doCommand(NSString *gesture, int device) {
     CFTypeRef axui;
     if (device == CHARRECOGNITION) {
@@ -967,30 +991,9 @@ static void doCommand(NSString *gesture, int device) {
             } else if ([command isEqualToString:@"Brightness Down"]) {
                 [keyUtil simulateSpecialKey:NX_KEYTYPE_BRIGHTNESS_DOWN];
             } else {
-                if ([commandDict objectForKey:@"OpenFilePath"]) {
-                    @autoreleasepool {
-                    NSString *openFilePath = [commandDict objectForKey:@"OpenFilePath"];
-                    if ([[NSFileManager defaultManager] fileExistsAtPath:openFilePath]) {
-                        NSString *extension = [openFilePath pathExtension];
-                        if ([extension isEqualToString:@"scpt"] || [extension isEqualToString:@"scptd"]) {
-                            NSString *script = [NSString stringWithFormat:@"osascript \"%@\"", [openFilePath stringByStandardizingPath]];
-                            NSArray *shArgs = [NSArray arrayWithObjects:@"-c", script, @"", nil];
-                            [NSTask launchedTaskWithLaunchPath:@"/bin/sh" arguments:shArgs];
-                        } else {
-                               [[NSWorkspace sharedWorkspace] openFile:openFilePath];
-                           }
-                    } else {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-                            alert.messageText = [NSString stringWithFormat:@"Can't open the file \"%@\"", openFilePath];
-                            NSWindow *window = NSApp.mainWindow;
-                            if (window && !window.attachedSheet)
-                                [alert beginSheetModalForWindow:window completionHandler:nil];
-                            else
-                                [alert runModal];
-                        });
-                    }
-                    }
+                NSString *path = commandDict[@"OpenFilePath"];
+                if (path) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ openGestureTarget(path); });
                 } else if ([commandDict objectForKey:@"OpenURL"]) {
                     @autoreleasepool {
                     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[commandDict objectForKey:@"OpenURL"]]];
