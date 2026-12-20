@@ -44,7 +44,7 @@ Le tout a été **validé au runtime** par l'utilisateur sur macOS 27.3 (gestes,
 
 ## Build & test
 - Builder l'app : `cd jitouch/Jitouch && xcodebuild -project Jitouch.xcodeproj -scheme Jitouch -configuration Debug build`.
-- Lancer l'app de test : binaire dans `~/Library/Developer/Xcode/DerivedData/Jitouch-*/Build/Products/Debug/Jitouch.app/Contents/MacOS/Jitouch` (nécessite la permission Accessibilité). Plist de test : `~/Library/Preferences/com.jitouch.Jitouch.plist` (éditer via `plistlib` ; changer une valeur nécessite de **redémarrer** l'app — globales lues au lancement).
+- Lancer l'app de test : binaire dans `~/Library/Developer/Xcode/DerivedData/Jitouch-*/Build/Products/Debug/Jitouch.app/Contents/MacOS/Jitouch` (autoriser Jitouch dans « System & App Protection Override » depuis macOS 27.3, « Accessibility » auparavant). Plist de test : `~/Library/Preferences/com.jitouch.Jitouch.plist` (éditer via `plistlib` ; changer une valeur nécessite de **redémarrer** l'app — globales lues au lancement).
 - Le build du prefpane requiert `prefpane/Jitouch.app` présent (gitignored).
 
 ## Reste à faire (roadmap Option C)

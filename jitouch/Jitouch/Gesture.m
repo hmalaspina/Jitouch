@@ -3131,7 +3131,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         dispatch_async(dispatch_get_main_queue(), ^{
             if (recreatingEventTap) return;
             recreatingEventTap = TRUE;
-            NSLog(@"Received kCGEventTapDisabledByTimeout; attempting to recreate CGEventTap. Allow Jitouch in System Preferences -> Privacy -> Accessibility.");
+            NSLog(@"Received kCGEventTapDisabledByTimeout; attempting to recreate CGEventTap. In Jitouch preferences, choose General → Open Settings… and allow Jitouch to control your Mac.");
             CFMachPortInvalidate(eventTap);
             CFRelease(eventTap);
             eventTap = [me createEventTap];
@@ -3264,7 +3264,7 @@ int eventTapTries = 0;
         if (eventTapTries < 360) {
             [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
         } else {
-            NSLog(@"Could not create CGEventTap after 5 minutes. Perhaps try removing Jitouch permissions and relaunching Jitouch.");
+            NSLog(@"Could not create CGEventTap after 5 minutes. Check the Mac control permission in Jitouch preferences and relaunch Jitouch.");
         }
     } else {
         NSLog(@"CGEventTap created");
@@ -3353,7 +3353,7 @@ CFMutableArrayRef deviceList;
 
         eventTap = [me createEventTap];
         if (eventTap == nil) {
-            NSLog(@"Could not create CGEventTap. Allow Jitouch in System Preferences -> Privacy -> Accessibility.");
+            NSLog(@"Could not create CGEventTap. In Jitouch preferences, choose General → Open Settings… and allow Jitouch to control your Mac.");
             recreatingEventTap = TRUE;
             eventTapTries = 0;
             [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];

@@ -731,10 +731,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (void)refreshAccessibilityStatus {
     accessibilityStatus.stringValue = [self hasAccessibilityPermission]
-        ? @"Accessibility granted" : @"Accessibility required";
+        ? @"Mac control granted" : @"Mac control required";
 }
 
 - (void)openAccessibilitySettings:(id)sender {
+    // macOS 27.3 renamed the pane but kept the Privacy_Accessibility URL.
     NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
     [NSWorkspace.sharedWorkspace openURL:url];
 }
@@ -765,8 +766,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         right -= 8;
     }
 
-    NSTextField *help = [NSTextField wrappingLabelWithString:
-        @"In Privacy & Security → Accessibility, turn on Jitouch. If it’s missing, drag Jitouch.app from Finder into the list."];
+    NSString *pane = @"Accessibility";
+    if (@available(macOS 27.3, *)) pane = @"System & App Protection Override";
+    NSTextField *help = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:
+        @"In %@, allow Jitouch to control your Mac. If it’s missing, drag Jitouch.app from Finder into the list.", pane]];
     help.font = [NSFont systemFontOfSize:12];
     help.textColor = NSColor.secondaryLabelColor;
     help.frame = NSMakeRect(kRowInset, kCardPadY + 6, width, 34);

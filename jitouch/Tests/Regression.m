@@ -148,22 +148,29 @@ static void testAccessibilityHelp(void) {
     [controller.window setContentSize:controller.window.contentMinSize];
     [controller.window.contentView layoutSubtreeIfNeeded];
     NSTextField *status = [controller valueForKey:@"accessibilityStatus"];
-    assert([status.stringValue isEqual:@"Accessibility required"]);
+    assert([status.stringValue isEqual:@"Mac control required"]);
+    NSString *pane = @"Accessibility";
+    if (@available(macOS 27.3, *)) pane = @"System & App Protection Override";
+    BOOL foundHelp = NO;
     for (NSView *child in status.superview.subviews) {
+        if ([child isKindOfClass:NSTextField.class] && [[(NSTextField *)child stringValue] containsString:pane]) {
+            foundHelp = YES;
+            assert([[(NSTextField *)child cell] cellSizeForBounds:child.bounds].height <= NSHeight(child.bounds));
+        }
         if (![child isKindOfClass:NSButton.class]) continue;
         NSButton *button = (NSButton *)child;
         if (![button.title isEqual:@"Open Settings…"] && ![button.title isEqual:@"Show in Finder"]) continue;
         assert(!NSIntersectsRect(status.frame, button.frame));
         assert([button sendAction:button.action to:button.target]);
     }
-    assert(controller.openedSettings && controller.revealedApp);
+    assert(foundHelp && controller.openedSettings && controller.revealedApp);
     NSNotification *focus = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:controller.window];
     controller.trusted = YES;
     [controller windowDidBecomeKey:focus];
-    assert([status.stringValue isEqual:@"Accessibility granted"]);
+    assert([status.stringValue isEqual:@"Mac control granted"]);
     controller.trusted = NO;
     [controller windowDidBecomeKey:focus];
-    assert([status.stringValue isEqual:@"Accessibility required"]);
+    assert([status.stringValue isEqual:@"Mac control required"]);
     [controller.window close];
     puts("PASS Accessibility help: buttons, minimum width and permission refresh (simulated)");
 }
