@@ -8,7 +8,7 @@
 
 #import <Cocoa/Cocoa.h>
 
-@interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate> {
+@interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate, NSWindowDelegate> {
     NSTabView *mainTabView;
 
     // General tab controls
@@ -30,14 +30,24 @@
     NSTextField *magicMousePlaceholder;
     NSTextField *recognitionPlaceholder;
 
-    // C4a: "−" (remove mapping) buttons of the device tabs' bottom bars.
-    // Each button is tagged with its device (TRACKPAD/MAGICMOUSE/CHARRECOGNITION)
-    // so a single action (removeCommand:) serves all three tabs; a "+" button
-    // will be added to the same bars in a later increment.
+    // C4a/C4b: "−" (remove mapping) and "+" (add mapping) buttons of the
+    // device tabs' bottom bars ("+" left of "−", macOS convention). Each
+    // button is tagged with its device (TRACKPAD/MAGICMOUSE/CHARRECOGNITION)
+    // so a single action per button type (removeCommand: / addCommand:)
+    // serves all three tabs.
     // Not retained (MRC): buttons are owned by the view hierarchy.
     NSButton *trackpadRemoveButton;
     NSButton *magicMouseRemoveButton;
     NSButton *recognitionRemoveButton;
+    NSButton *trackpadAddButton;
+    NSButton *magicMouseAddButton;
+    NSButton *recognitionAddButton;
+
+    // C4b: transient "Add Mapping" modal panel and its gesture popup. Only
+    // valid while the panel's modal loop runs. Not retained: the panel owns
+    // its view hierarchy and is released when the loop ends.
+    NSPanel *addPanel;
+    NSPopUpButton *addGesturePopup;
 }
 
 + (PrefsWindowController *)sharedController;

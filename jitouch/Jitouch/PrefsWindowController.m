@@ -26,8 +26,8 @@
 // range covering the default 0.33 and custom values (e.g. 0.15).
 #define kFingerSpacingSliderMin 0.05f
 #define kFingerSpacingSliderMax 0.6f
-// C4a: bottom button bar of the device tabs ("−" remove mapping now,
-// "+" add mapping in a later increment).
+// C4a/C4b: bottom button bar of the device tabs ("+" add mapping,
+// "−" remove mapping).
 #define kDeviceBarHeight 32.0f
 #define kDeviceBarGap    8.0f
 
@@ -114,11 +114,11 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 
     // Device tabs (Phase B/C3): config trees fed by the Settings globals.
     // Gesture rows are editable (Command popup, Enable checkbox).
-    // C4a: each tab also gets a bottom button bar with a "−" (remove mapping)
-    // button, tagged with its device.
-    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" device:TRACKPAD placeholder:&trackpadPlaceholder removeButton:&trackpadRemoveButton];
-    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder removeButton:&magicMouseRemoveButton];
-    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder removeButton:&recognitionRemoveButton];
+    // C4a/C4b: each tab also gets a bottom button bar with "+" (add mapping)
+    // and "−" (remove mapping) buttons, tagged with their device.
+    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" device:TRACKPAD placeholder:&trackpadPlaceholder addButton:&trackpadAddButton removeButton:&trackpadRemoveButton];
+    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton];
+    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton];
 
     [self syncUIFromSettings];
 }
@@ -192,12 +192,12 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 // Adds a tab with an NSOutlineView (2 levels: applications -> gestures).
 // Gesture rows are editable (Command popup, Enable checkbox); app rows are
 // read-only indicators (per-row cell state in willDisplayCell:).
-// C4a: a bottom button bar is added under the outline (the "−" button removes
-// the selected gesture mapping; a "+" button comes in a later increment).
+// C4a/C4b: a bottom button bar is added under the outline ("+" adds a mapping
+// to the target app, "−" removes the selected gesture mapping).
 // Returns the outline view (autoreleased, retained by the view hierarchy);
-// the "(aucune config)" placeholder label and the "−" button are returned
-// via placeholderOut / removeButtonOut.
-- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut removeButton:(NSButton **)removeButtonOut {
+// the "(aucune config)" placeholder label and the "+"/"−" buttons are
+// returned via placeholderOut / addButtonOut / removeButtonOut.
+- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut {
     NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:label] autorelease];
     [item setLabel:label];
     NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
@@ -266,9 +266,9 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
 
-    // C4a: bottom button bar ("−" remove mapping; "+" in a later increment).
+    // C4a/C4b: bottom button bar ("+" add mapping, "−" remove mapping).
     // Also shrinks the scroll view to make room for the bar.
-    [self buildDeviceButtonBarInView:view device:device scrollView:scroll removeButton:removeButtonOut];
+    [self buildDeviceButtonBarInView:view device:device scrollView:scroll addButton:addButtonOut removeButton:removeButtonOut];
 
     NSTextField *placeholder = PrefsLabel(@"(aucune config)", NSMakeRect(10, 140, 420, 22));
     [placeholder setAlignment:NSCenterTextAlignment];
@@ -279,18 +279,19 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     return outline;
 }
 
-// C4a: builds the bottom button bar of a device tab and shrinks the scroll
-// view above it. The bar holds the "−" button (removes the selected gesture
-// mapping); a "+" button (add mapping) will be added next to it in the next
-// increment. The button is tagged with its device so a single action
-// (removeCommand:) serves all three tabs.
+// C4a/C4b: builds the bottom button bar of a device tab and shrinks the scroll
+// view above it. The bar holds the "+" button (adds a mapping to the target
+// app) on the left and the "−" button (removes the selected gesture mapping)
+// next to it, per macOS convention. Each button is tagged with its device so
+// a single action per button type (addCommand: / removeCommand:) serves all
+// three tabs.
 // Layout: the scroll view keeps fixed margins (width/height sizable, no
 // flexible margin) so it stays glued above the bar when the window resizes;
 // the bar sticks to the bottom of the tab (flexible top margin) and stretches
 // horizontally.
-// Returns the bar (autoreleased, retained by the view hierarchy); the remove
-// button is returned via removeButtonOut.
-- (NSView *)buildDeviceButtonBarInView:(NSView *)view device:(int)device scrollView:(NSScrollView *)scroll removeButton:(NSButton **)removeButtonOut {
+// Returns the bar (autoreleased, retained by the view hierarchy); the buttons
+// are returned via addButtonOut / removeButtonOut.
+- (NSView *)buildDeviceButtonBarInView:(NSView *)view device:(int)device scrollView:(NSScrollView *)scroll addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut {
     // Move the scroll view's bottom edge up to make room for the bar.
     NSRect scrollFrame = [scroll frame];
     scrollFrame.origin.y += kDeviceBarHeight + kDeviceBarGap;
@@ -301,7 +302,17 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [bar setAutoresizingMask:NSViewWidthSizable | NSViewMaxYMargin]; // stuck to the bottom, stretched in width
     [view addSubview:bar];
 
-    NSButton *removeButton = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 4, 36, 24)] autorelease];
+    NSButton *addButton = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 4, 36, 24)] autorelease];
+    [addButton setTitle:@"+"];
+    [addButton setBezelStyle:NSBezelStyleRounded];
+    [addButton setTag:device];
+    [addButton setTarget:self];
+    [addButton setAction:@selector(addCommand:)];
+    [addButton setEnabled:NO]; // initial state: no selection
+    [bar addSubview:addButton];
+    if (addButtonOut) *addButtonOut = addButton;
+
+    NSButton *removeButton = [[[NSButton alloc] initWithFrame:NSMakeRect(44, 4, 36, 24)] autorelease];
     [removeButton setTitle:@"−"];
     [removeButton setBezelStyle:NSBezelStyleRounded];
     [removeButton setTag:device];
@@ -309,7 +320,6 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [removeButton setAction:@selector(removeCommand:)];
     [removeButton setEnabled:NO]; // initial state: no selection
     [bar addSubview:removeButton];
-    // Next increment: add the "+" button here, to the right of "−".
     if (removeButtonOut) *removeButtonOut = removeButton;
 
     return bar;
@@ -329,7 +339,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [trackpadPlaceholder setHidden:([trackpadCommands count] > 0)];
     [magicMousePlaceholder setHidden:([magicMouseCommands count] > 0)];
     [recognitionPlaceholder setHidden:([recognitionCommands count] > 0)];
-    [self updateRemoveButtons]; // C4a: the reload may have invalidated the selection
+    [self updateMappingButtons]; // C4a/C4b: the reload may have invalidated the selection
 }
 
 #pragma mark - NSOutlineViewDataSource
@@ -429,9 +439,9 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     return ![[tableColumn identifier] isEqualToString:@"Gesture"];
 }
 
-// C4a: keep the "−" buttons in sync with the selection of each tab.
+// C4a/C4b: keep the "+"/"−" buttons in sync with the selection of each tab.
 - (void)outlineViewSelectionDidChange:(NSNotification *)notification {
-    [self updateRemoveButtons];
+    [self updateMappingButtons];
 }
 
 #pragma mark - NSOutlineViewDataSource (editing, C3)
@@ -567,29 +577,73 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 
     [outlineView reloadData];
     [self expandDeviceOutlines];
-    [self updateRemoveButtons]; // C4a: keep the "−" button state in sync
+    [self updateMappingButtons]; // C4a/C4b: keep the button states in sync
 }
 
-#pragma mark - Remove mapping (C4a)
+#pragma mark - Mapping buttons state (C4a/C4b)
 
-// Enables each tab's "−" button iff THAT tab's outline has a gesture row
-// selected (leaf item). App rows and empty selections keep it disabled.
-// Called on selection changes (outlineViewSelectionDidChange:), after
-// reloads and after edits.
-- (void)updateRemoveButtons {
-    [self updateRemoveButton:trackpadRemoveButton forOutlineView:trackpadOutlineView];
-    [self updateRemoveButton:magicMouseRemoveButton forOutlineView:magicMouseOutlineView];
-    [self updateRemoveButton:recognitionRemoveButton forOutlineView:recognitionOutlineView];
+// Returns the app dict targeted by the outline's selection: the selected item
+// itself for an app row, its parent app for a gesture row. nil when nothing
+// is selected.
+- (NSDictionary *)targetAppForOutlineView:(NSOutlineView *)outlineView {
+    NSInteger row = [outlineView selectedRow];
+    if (row < 0)
+        return nil;
+    id item = [outlineView itemAtRow:row];
+    if (item == nil)
+        return nil;
+    if ([item objectForKey:@"Gestures"] != nil)
+        return item; // app row selected
+    return [outlineView parentForItem:item]; // gesture row -> parent app
 }
 
-- (void)updateRemoveButton:(NSButton *)button forOutlineView:(NSOutlineView *)outlineView {
-    if (button == nil || outlineView == nil)
+// Gestures of the device catalog (allGestures order) not yet present in the
+// app's "Gestures" array. "All Unassigned Gestures" is treated like any other
+// gesture. Used both to enable the "+" button and to fill the add panel popup.
+- (NSArray *)unmappedGesturesForApp:(NSDictionary *)app device:(int)device {
+    NSMutableArray *unmapped = [NSMutableArray array];
+    NSArray *mapped = [app objectForKey:@"Gestures"];
+    for (NSString *gesture in [GestureCatalog gesturesForDevice:device]) {
+        BOOL found = NO;
+        for (NSDictionary *existing in mapped) {
+            if ([[existing objectForKey:@"Gesture"] isEqualToString:gesture]) {
+                found = YES;
+                break;
+            }
+        }
+        if (!found)
+            [unmapped addObject:gesture];
+    }
+    return unmapped;
+}
+
+// Updates the "+"/"−" buttons of every tab. Called on selection changes
+// (outlineViewSelectionDidChange:), after reloads and after edits.
+- (void)updateMappingButtons {
+    [self updateMappingButtonsForOutlineView:trackpadOutlineView addButton:trackpadAddButton removeButton:trackpadRemoveButton];
+    [self updateMappingButtonsForOutlineView:magicMouseOutlineView addButton:magicMouseAddButton removeButton:magicMouseRemoveButton];
+    [self updateMappingButtonsForOutlineView:recognitionOutlineView addButton:recognitionAddButton removeButton:recognitionRemoveButton];
+}
+
+- (void)updateMappingButtonsForOutlineView:(NSOutlineView *)outlineView addButton:(NSButton *)addButton removeButton:(NSButton *)removeButton {
+    if (outlineView == nil || addButton == nil || removeButton == nil)
         return; // window not loaded yet
     NSInteger row = [outlineView selectedRow];
     id item = (row >= 0) ? [outlineView itemAtRow:row] : nil;
+
+    // "−": enabled iff a gesture row (leaf item) is selected in THIS tab.
     BOOL isGestureRow = (item != nil && [item objectForKey:@"Gestures"] == nil);
-    [button setEnabled:isGestureRow];
+    [removeButton setEnabled:isGestureRow];
+
+    // "+": enabled iff a row (app or gesture) is selected AND the target app
+    // has at least one gesture not mapped yet.
+    NSDictionary *targetApp = [self targetAppForOutlineView:outlineView];
+    int device = [self deviceForOutlineView:outlineView];
+    BOOL canAdd = (targetApp != nil) && ([[self unmappedGesturesForApp:targetApp device:device] count] > 0);
+    [addButton setEnabled:canAdd];
 }
+
+#pragma mark - Remove mapping (C4a)
 
 // Removes the gesture->command mapping of the selected gesture row in the
 // emitting tab. The device is identified by the button's tag (0/1/2), so a
@@ -636,9 +690,203 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 
     [outlineView reloadData];
     [self expandDeviceOutlines];
-    [self updateRemoveButtons];
+    [self updateMappingButtons];
     // The "(aucune config)" placeholder only depends on the app count, which
     // is unchanged here (app rows are kept): no placeholder update needed.
+}
+
+#pragma mark - Add mapping (C4b)
+
+// Display name of a device, matching the tab labels (add panel title).
+- (NSString *)deviceNameForDevice:(int)device {
+    switch (device) {
+        case TRACKPAD:        return @"Trackpad";
+        case MAGICMOUSE:      return @"Magic Mouse";
+        case CHARRECOGNITION: return @"Recognition";
+    }
+    return @"";
+}
+
+// Adds a mapping to the target app of the emitting tab (device identified by
+// the button's tag, 0/1/2, so a single action serves all three tabs). The
+// target app is the selected app row, or the parent app of the selected
+// gesture row; empty selections and fully mapped apps are ignored (the button
+// is disabled in those cases anyway). One modal panel picks the gesture, then
+// the new mapping is inserted at its sorted allGestures position (prefpane
+// algorithm) through the usual C3 edit pattern.
+- (IBAction)addCommand:(id)sender {
+    int device = (int)[sender tag];
+    NSOutlineView *outlineView = [self outlineViewForDevice:device];
+    if (outlineView == nil)
+        return;
+
+    NSDictionary *targetApp = [self targetAppForOutlineView:outlineView];
+    if (targetApp == nil)
+        return; // no selection: no target app (button disabled anyway)
+
+    NSArray *unmapped = [self unmappedGesturesForApp:targetApp device:device];
+    if ([unmapped count] == 0)
+        return; // every gesture is already mapped (button disabled anyway)
+
+    NSString *gestureName = [self runAddMappingPanelForDevice:device
+                                             unmappedGestures:unmapped
+                                                     appName:[targetApp objectForKey:@"Application"]];
+    if (gestureName == nil)
+        return; // user cancelled
+
+    // Re-resolve the selection and the tree after the modal loop so no stale
+    // pointer is ever used (nothing can change while the panel runs, but stay
+    // defensive, like the prefpane which re-scans after its sheet).
+    targetApp = [self targetAppForOutlineView:outlineView];
+    NSString *prefsKey = [self prefsKeyForDevice:device];
+    NSArray *commands = [self commandsForOutlineView:outlineView];
+    if (targetApp == nil || prefsKey == nil || commands == nil)
+        return;
+    NSUInteger appIndex = [commands indexOfObjectIdenticalTo:targetApp];
+    if (appIndex == NSNotFound)
+        return;
+
+    // New gesture dict: same keys as the prefpane's action branch
+    // (TrackpadTab.m commitCommandSheet:). The command stays "-" until the
+    // user picks one with the existing Command popup (C3); keyboard shortcuts
+    // and Open File/URL are C6.
+    NSMutableDictionary *newGesture = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+                                       gestureName, @"Gesture",
+                                       @"-", @"Command",
+                                       [NSNumber numberWithBool:YES], @"IsAction",
+                                       [NSNumber numberWithUnsignedInteger:0], @"ModifierFlags",
+                                       [NSNumber numberWithUnsignedShort:0], @"KeyCode",
+                                       [NSNumber numberWithInt:NSControlStateValueOn], @"Enable",
+                                       nil];
+
+    // Apply the insertion on a deep mutable copy (see mutableCommandTreeCopy:).
+    [[commands retain] autorelease]; // keep the old tree alive across the swap
+    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
+    if (newCommands == nil)
+        return;
+    NSMutableArray *newGestures = [[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"];
+
+    // Sorted insertion by allGestures index, same algorithm as the prefpane
+    // (TrackpadTab.m commitCommandSheet:): scan the existing gestures and
+    // insert before the first one whose allGestures index is greater than
+    // the new gesture's; append at the end when there is none.
+    NSArray *allGestures = [GestureCatalog gesturesForDevice:device];
+    NSUInteger newGestureIndex = [allGestures indexOfObject:gestureName];
+    NSUInteger j, count2 = [newGestures count];
+    for (j = 0; j < count2; j++) {
+        NSUInteger currentGestureIndex = [allGestures indexOfObject:[[newGestures objectAtIndex:j] objectForKey:@"Gesture"]];
+        if (currentGestureIndex > newGestureIndex)
+            break;
+    }
+    [newGestures insertObject:newGesture atIndex:j];
+
+    // Re-point BOTH the device global and the settings dict at the new tree
+    // so they keep referencing the same objects, then persist.
+    [self setCommands:newCommands forDevice:device];
+    [settings setObject:newCommands forKey:prefsKey];
+    [Settings setKey:prefsKey with:newCommands];
+
+    // Hot-apply in memory: rebuilds the device maps read by the engine.
+    // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
+    [Settings loadSettings2:settings];
+
+    [outlineView reloadData];
+    [self expandDeviceOutlines];
+    [self updateMappingButtons];
+
+    // Select the new row and scroll it into view (prefpane behavior), so the
+    // user can immediately pick a command with the Command popup (C3).
+    NSInteger newRow = [outlineView rowForItem:[newGestures objectAtIndex:j]];
+    if (newRow >= 0) {
+        [outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:newRow] byExtendingSelection:NO];
+        [outlineView scrollRowToVisible:newRow];
+    }
+}
+
+// Runs the modal "Add Mapping" panel (a single NSPanel, no nested sheet): one
+// popup listing the unmapped gestures in allGestures order, plus Cancel/Add
+// buttons, centered on the preferences window. Returns the chosen gesture
+// name (autoreleased), or nil when the user cancels.
+- (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)unmapped appName:(NSString *)appName {
+    addPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 150)
+                                          styleMask:NSWindowStyleMaskTitled
+                                            backing:NSBackingStoreBuffered
+                                              defer:NO];
+    [addPanel setTitle:[NSString stringWithFormat:@"Add Mapping — %@", [self deviceNameForDevice:device]]];
+    [addPanel setReleasedWhenClosed:NO]; // released explicitly below
+    [addPanel setDelegate:self]; // windowShouldClose: maps any close to Cancel
+
+    NSView *content = [addPanel contentView];
+
+    NSTextField *appLabel = PrefsLabel([NSString stringWithFormat:@"Application: %@", appName], NSMakeRect(20, 114, 340, 18));
+    [appLabel setAlignment:NSTextAlignmentLeft];
+    [appLabel setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
+    [content addSubview:appLabel];
+
+    [content addSubview:PrefsLabel(@"Gesture:", NSMakeRect(20, 82, 70, 22))];
+
+    addGesturePopup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 80, 262, 26) pullsDown:NO] autorelease];
+    [addGesturePopup addItemsWithTitles:unmapped]; // first item selected by default
+    [content addSubview:addGesturePopup];
+
+    NSButton *cancelButton = [[[NSButton alloc] initWithFrame:NSMakeRect(172, 20, 90, 28)] autorelease];
+    [cancelButton setTitle:@"Cancel"];
+    [cancelButton setTag:0];
+    [cancelButton setKeyEquivalent:@"\033"]; // Esc cancels
+    [cancelButton setTarget:self];
+    [cancelButton setAction:@selector(addPanelButton:)];
+    [content addSubview:cancelButton];
+
+    NSButton *okButton = [[[NSButton alloc] initWithFrame:NSMakeRect(270, 20, 90, 28)] autorelease];
+    [okButton setTitle:@"Add"];
+    [okButton setKeyEquivalent:@"\r"]; // Return confirms (macOS default button)
+    [okButton setTag:1];
+    [okButton setTarget:self];
+    [okButton setAction:@selector(addPanelButton:)];
+    [content addSubview:okButton];
+
+    // Center the panel on the preferences window.
+    NSWindow *prefsWindow = [self window];
+    if (prefsWindow != nil) {
+        NSRect prefsFrame = [prefsWindow frame];
+        NSRect panelFrame = [addPanel frame];
+        [addPanel setFrameOrigin:NSMakePoint(prefsFrame.origin.x + floor((prefsFrame.size.width - panelFrame.size.width) / 2.0),
+                                             prefsFrame.origin.y + floor((prefsFrame.size.height - panelFrame.size.height) / 2.0))];
+    } else {
+        [addPanel center];
+    }
+
+    [addPanel makeKeyAndOrderFront:nil];
+    NSInteger response = [NSApp runModalForWindow:addPanel];
+
+    // Copy the chosen title out: the popup dies with the panel below.
+    NSString *chosen = nil;
+    NSString *selectedTitle = [addGesturePopup titleOfSelectedItem];
+    if (response == NSModalResponseOK && selectedTitle != nil)
+        chosen = [NSString stringWithString:selectedTitle];
+
+    addGesturePopup = nil; // owned by the panel's view hierarchy
+    [addPanel orderOut:nil];
+    [addPanel setDelegate:nil]; // no delegate callbacks during teardown
+    [addPanel release]; // balanced alloc/release: temporary panel, not a singleton
+    addPanel = nil;
+    return chosen;
+}
+
+// Add panel buttons (tag 1 = Add, 0 = Cancel): both end the modal loop, the
+// return code tells them apart.
+- (void)addPanelButton:(id)sender {
+    [NSApp stopModalWithCode:([sender tag] == 1) ? NSModalResponseOK : NSModalResponseCancel];
+}
+
+// The add panel can still be closed with Cmd-W: treat any close as Cancel so
+// the modal loop always terminates. Other windows keep the default behavior.
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    if (window == addPanel) {
+        [NSApp stopModalWithCode:NSModalResponseCancel];
+        return NO;
+    }
+    return YES;
 }
 
 #pragma mark - Sync UI <-> globals
