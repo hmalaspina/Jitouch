@@ -12,6 +12,7 @@
 
 #import "PrefsWindowController.h"
 #import <ServiceManagement/ServiceManagement.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import "Settings.h"
 #import "GestureCatalog.h"
 #import "../../prefpane/GesturePreviewView.h"
@@ -37,6 +38,7 @@
 #define kCardCornerRadius      13.0f
 #define kCardPadY              2.0f
 #define kCardRowHeight         42.0f
+#define kAccessibilityRowHeight 78.0f
 #define kRowInset              14.0f
 #define kEndCaptionWidth       34.0f
 #define kSectionHeaderHeight   18.0f
@@ -568,7 +570,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
 - (void)loadWindow {
-    NSRect contentRect = NSMakeRect(0, 0, 796, 580);
+    NSRect contentRect = NSMakeRect(0, 0, 796, 580 + kAccessibilityRowHeight);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect
                                                   styleMask:(NSWindowStyleMaskTitled |
                                                              NSWindowStyleMaskClosable |
@@ -585,7 +587,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     window.toolbar = [[[NSToolbar alloc] initWithIdentifier:@"JitouchSettings"] autorelease];
     window.titlebarAppearsTransparent = YES;
     window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
-    window.contentMinSize = NSMakeSize(700, 560);
+    window.contentMinSize = NSMakeSize(700, 560 + kAccessibilityRowHeight);
     [self setWindow:window];
     [window release];
 
@@ -722,11 +724,61 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return popup;
 }
 
+- (BOOL)hasAccessibilityPermission {
+    // Read the current process's permission without triggering another system prompt.
+    return AXIsProcessTrusted();
+}
+
+- (void)refreshAccessibilityStatus {
+    accessibilityStatus.stringValue = [self hasAccessibilityPermission]
+        ? @"Accessibility granted" : @"Accessibility required";
+}
+
+- (void)openAccessibilitySettings:(id)sender {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+    [NSWorkspace.sharedWorkspace openURL:url];
+}
+
+- (void)revealJitouch:(id)sender {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
+}
+
+- (void)addAccessibilityHelpToCard:(NSView *)card {
+    CGFloat width = NSWidth(card.bounds) - 2 * kRowInset;
+    CGFloat top = kCardPadY + kAccessibilityRowHeight;
+    [card addSubview:PrefsRowSeparator(NSMakeRect(kRowInset, top, width, 1))];
+
+    accessibilityStatus = PrefsRowLabel(@"", kRowInset, top - 20);
+    accessibilityStatus.frame = NSMakeRect(kRowInset, top - 29, 180, 18);
+    [card addSubview:accessibilityStatus];
+
+    NSButton *settingsButton = [NSButton buttonWithTitle:@"Open Settings…" target:self action:@selector(openAccessibilitySettings:)];
+    NSButton *finderButton = [NSButton buttonWithTitle:@"Show in Finder" target:self action:@selector(revealJitouch:)];
+    CGFloat right = NSWidth(card.bounds) - kRowInset;
+    for (NSButton *button in @[settingsButton, finderButton]) {
+        button.controlSize = NSControlSizeSmall;
+        [button sizeToFit];
+        right -= NSWidth(button.frame);
+        [button setFrameOrigin:NSMakePoint(right, round(top - 20 - NSHeight(button.frame) / 2))];
+        button.autoresizingMask = NSViewMinXMargin;
+        [card addSubview:button];
+        right -= 8;
+    }
+
+    NSTextField *help = [NSTextField wrappingLabelWithString:
+        @"In Privacy & Security → Accessibility, turn on Jitouch. If it’s missing, drag Jitouch.app from Finder into the list."];
+    help.font = [NSFont systemFontOfSize:12];
+    help.textColor = NSColor.secondaryLabelColor;
+    help.frame = NSMakeRect(kRowInset, kCardPadY + 6, width, 34);
+    help.autoresizingMask = NSViewWidthSizable;
+    [card addSubview:help];
+}
+
 - (void)buildGeneralTab:(NSView *)view {
     CGFloat designW = [view bounds].size.width;
     CGFloat designH = [view bounds].size.height;
     CGFloat colW = designW - 2 * kPaneInset;
-    CGFloat cardJitouchH = 2 * kCardPadY + 4 * kCardRowHeight; // 4 rows
+    CGFloat cardJitouchH = 2 * kCardPadY + 4 * kCardRowHeight + kAccessibilityRowHeight;
     CGFloat cardPairH = 2 * kCardPadY + 2 * kCardRowHeight;       // 2 rows
     CGFloat colH = (kSectionHeaderHeight + kSectionHeaderGap + cardJitouchH)
                  + (kSectionGap + kSectionHeaderHeight + kSectionHeaderGap + cardPairH)
@@ -759,6 +811,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     swLaunchAtLogin = [self addSwitchRowToCard:cardJitouch title:@"Launch at login" rowIndex:2 cardHeight:cardJitouchH];
     swLaunchAtLogin.action = @selector(changeLaunchAtLogin:);
     loggingMode = [self addLogLevelRowToCard:cardJitouch rowIndex:3 cardHeight:cardJitouchH];
+    [self addAccessibilityHelpToCard:cardJitouch];
     top += cardJitouchH + kSectionGap;
 
     // --- Section "Tracking" ---
@@ -2054,8 +2107,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
-    if (notification.object == self.window)
+    if (notification.object == self.window) {
         [self refreshLaunchAtLogin];
+        [self refreshAccessibilityStatus];
+    }
 }
 
 - (void)changeLaunchAtLogin:(NSSwitch *)sender {
@@ -2095,6 +2150,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (void)syncUIFromSettings {
     [self refreshLaunchAtLogin];
+    [self refreshAccessibilityStatus];
     [swAll setState:enAll ? NSControlStateValueOn : NSControlStateValueOff];
     [swShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
     [sdClickSpeed setFloatValue:0.5f - clickSpeed];

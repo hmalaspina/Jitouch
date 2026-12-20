@@ -15,6 +15,7 @@
     NSSwitch *swAll;
     NSSwitch *swShowIcon;
     NSSwitch *swLaunchAtLogin;
+    NSTextField *accessibilityStatus;
     NSSlider *sdClickSpeed;
     NSSlider *sdSensitivity;
     NSSwitch *swCharRegTP;

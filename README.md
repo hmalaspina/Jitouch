@@ -18,8 +18,8 @@ open build/Build/Products/Release/Jitouch.app
 
 ## First launch
 
-1. Allow Jitouch in **System Settings → Privacy & Security → Accessibility**. If gestures don’t respond, quit Jitouch and run the `open` command again.
-2. Click the Jitouch menu bar icon and choose **Open Preferences…**.
+1. Click the Jitouch menu bar icon and choose **Open Preferences…**.
+2. In **General**, click **Open Settings…** and enable Jitouch under **Privacy & Security → Accessibility**. If it’s missing, click **Show in Finder** in Jitouch and drag the selected app into the list.
 3. Hover over a gesture to preview it, or click **+** to add a mapping.
 
 To start Jitouch automatically, turn on **General → Launch at login**. Keep the app in a permanent location such as Applications before enabling it.

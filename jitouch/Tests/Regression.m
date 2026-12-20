@@ -130,6 +130,44 @@ static void testLaunchAtLogin(void) {
     puts("PASS launch at login: toggle, approval and refresh from macOS status (simulated)");
 }
 
+@interface TestAccessibilityPreferences : PrefsWindowController
+@property BOOL trusted;
+@property BOOL openedSettings;
+@property BOOL revealedApp;
+@end
+
+@implementation TestAccessibilityPreferences
+- (BOOL)hasAccessibilityPermission { return self.trusted; }
+- (void)openAccessibilitySettings:(id)sender { self.openedSettings = YES; }
+- (void)revealJitouch:(id)sender { self.revealedApp = YES; }
+@end
+
+static void testAccessibilityHelp(void) {
+    TestAccessibilityPreferences *controller = [[[TestAccessibilityPreferences alloc] initWithWindow:nil] autorelease];
+    [controller loadWindow];
+    [controller.window setContentSize:controller.window.contentMinSize];
+    [controller.window.contentView layoutSubtreeIfNeeded];
+    NSTextField *status = [controller valueForKey:@"accessibilityStatus"];
+    assert([status.stringValue isEqual:@"Accessibility required"]);
+    for (NSView *child in status.superview.subviews) {
+        if (![child isKindOfClass:NSButton.class]) continue;
+        NSButton *button = (NSButton *)child;
+        if (![button.title isEqual:@"Open Settings…"] && ![button.title isEqual:@"Show in Finder"]) continue;
+        assert(!NSIntersectsRect(status.frame, button.frame));
+        assert([button sendAction:button.action to:button.target]);
+    }
+    assert(controller.openedSettings && controller.revealedApp);
+    NSNotification *focus = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:controller.window];
+    controller.trusted = YES;
+    [controller windowDidBecomeKey:focus];
+    assert([status.stringValue isEqual:@"Accessibility granted"]);
+    controller.trusted = NO;
+    [controller windowDidBecomeKey:focus];
+    assert([status.stringValue isEqual:@"Accessibility required"]);
+    [controller.window close];
+    puts("PASS Accessibility help: buttons, minimum width and permission refresh (simulated)");
+}
+
 @interface PrefsWindowController (PreviewTests)
 - (NSString *)runAddMappingPanelForDevice:(int)device unmappedGestures:(NSArray *)names appName:(NSString *)app;
 @end
@@ -372,6 +410,7 @@ int main(void) {
         testDisabledInput();
         testMenuSync();
         testLaunchAtLogin();
+        testAccessibilityHelp();
         testGesturePreviews();
         testOpenFile();
         testConcurrentMappings();
