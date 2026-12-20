@@ -697,6 +697,31 @@ static void testEventScheduling(void) {
     puts("PASS wake coalescing, device families, stale drawing and deferred Safari moves");
 }
 
+static JTCommandAction *actionFor(NSString *command, NSString *app) {
+    return [JTCommandAction resolve:@{@"Command":command, @"IsAction":@YES} application:app];
+}
+
+static void testCommandActions(void) {
+    for (int device = TRACKPAD; device <= CHARRECOGNITION; device++)
+        for (NSString *name in [GestureCatalog commandsForDevice:device]) {
+            if ([name isEqual:@"---"] || [name hasSuffix:@"..."]) continue;
+            assert(actionFor(name, nil).kind != JTActionKindNone);
+        }
+    assert(actionFor(@"Quit", @"Finder").kind == JTActionKindCloseFinderWindows);
+    assert(actionFor(@"Quit", @"Mail").activate);
+    assert([actionFor(@"Open Recently Closed Tab", @"Safari").text isEqual:@"Z"]);
+    assert(actionFor(@"Full Screen", @"Terminal").flags == (kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand));
+    assert(actionFor(@"Refresh", @"Preview").kind == JTActionKindNone);
+    assert(actionFor(@"Scroll to Top", @"Microsoft Word").flags == kCGEventFlagMaskCommand);
+    assert(actionFor(@"Middle Click", nil).code == kCGMouseButtonCenter);
+    assert(actionFor(@"Maximize Left", nil).code == 2);
+    assert(actionFor(@"Unknown", nil).kind == JTActionKindNone);
+    NSDictionary *shortcut = @{@"Command":@"Quit", @"IsAction":@NO, @"KeyCode":@12};
+    JTCommandAction *action = [JTCommandAction resolve:shortcut application:@"Finder"];
+    assert(action.kind == JTActionKindPhysicalKey && action.code == 12 && action.activate);
+    puts("PASS action catalog, application overrides, physical shortcuts and unknown commands");
+}
+
 static void testResolutionRules(void) {
     NSMutableDictionary *rule = [@{@"Gesture":@"Tap", @"Command":@"Local", @"Enable":@YES} mutableCopy];
     settings[@"TrackpadCommands"] = @[
@@ -895,6 +920,7 @@ int main(void) {
         testMappingEditor();
         testMappingEdits();
         testEventScheduling();
+        testCommandActions();
         testResolutionRules();
         testConcurrentMappings();
         testWindows();

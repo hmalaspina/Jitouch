@@ -740,254 +740,81 @@ static void doCommand(NSString *gesture, int device, unsigned generation) {
     if (commandDict && enAll && generation == gestureGeneration) {
         CGFloat x, y;
         getMousePosition(&x, &y);
-        if ([[commandDict objectForKey:@"IsAction"] boolValue]) {
-            //action
-            NSString *command = [commandDict objectForKey:@"Command"];
-
-            if ([command isEqualToString:@"-"]) {
-
-            } else if ([command isEqualToString:@"Next Tab"]) {
-                [keyUtil simulateKey:@"Tab" ShftDown:NO CtrlDown:YES AltDown:NO CmdDown:NO];
-                //[keyUtil simulateKey:@"]" ShftDown:YES CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"Previous Tab"]) {
-                [keyUtil simulateKey:@"Tab" ShftDown:YES CtrlDown:YES AltDown:NO CmdDown:NO];
-                //[keyUtil simulateKey:@"[" ShftDown:YES CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"Open Link in New Tab"]) {
-                CGEventRef ourEvent = CGEventCreate(NULL);
-                CGPoint ourLoc = CGEventGetLocation(ourEvent);
-                CFRelease(ourEvent);
-
-                CGEventRef ev = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, ourLoc, kCGMouseButtonLeft);
-                CGEventSetFlags(ev, kCGEventFlagMaskCommand);
-                CGEventPost(kCGSessionEventTap, ev);
-                CFRelease(ev);
-                ev = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, ourLoc, kCGMouseButtonLeft);
-                CGEventSetFlags(ev, kCGEventFlagMaskCommand);
-                CGEventPost(kCGSessionEventTap, ev);
-                CFRelease(ev);
-            } else if ([command isEqualToString:@"Select Tab Above Cursor"]) {
+        JTCommandAction *action = [JTCommandAction resolve:commandDict application:application];
+        CFTypeRef target = action.activate && device != CHARRECOGNITION ? activateWindowAtPosition(x, y) : NULL;
+        CGEventFlags flags = action.flags;
+        BOOL shift = (flags & kCGEventFlagMaskShift) != 0, ctrl = (flags & kCGEventFlagMaskControl) != 0;
+        BOOL alt = (flags & kCGEventFlagMaskAlternate) != 0, cmd = (flags & kCGEventFlagMaskCommand) != 0;
+        switch (action.kind) {
+            case JTActionKindQuickTabs:
+            case JTActionKindMoveResize:
+            case JTActionKindAutoScroll:
+            case JTActionKindNone: break;
+            case JTActionKindKey:
+                [keyUtil simulateKey:action.text ShftDown:shift CtrlDown:ctrl AltDown:alt CmdDown:cmd];
+                break;
+            case JTActionKindPhysicalKey:
+                [keyUtil simulatePhysicalKeyCode:(CGKeyCode)action.code ShftDown:shift CtrlDown:ctrl AltDown:alt CmdDown:cmd];
+                break;
+            case JTActionKindClick: {
+                CGMouseButton button = (CGMouseButton)action.code;
+                CGEventType down[] = { kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown };
+                CGEventType up[] = { kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp };
+                if (button > kCGMouseButtonCenter) break;
+                CGPoint point = CGPointMake(x, y);
+                CGEventRef press = CGEventCreateMouseEvent(NULL, down[button], point, button);
+                CGEventRef release = CGEventCreateMouseEvent(NULL, up[button], point, button);
+                if (press && release) {
+                    if (flags) {
+                        CGEventSetFlags(press, flags);
+                        CGEventSetFlags(release, flags);
+                    }
+                    CGEventPost(kCGSessionEventTap, press);
+                    CGEventPost(kCGSessionEventTap, release);
+                }
+                CFSafeRelease(press);
+                CFSafeRelease(release);
+                break;
+            }
+            case JTActionKindSelectTab:
                 findTabGroup_lx = -99999;
                 selectSafariTab(0);
-            } else if ([command isEqualToString:@"Full Screen"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                if ([application isEqualToString:@"Terminal"]) {
-                    [keyUtil simulateKey:@"F" ShftDown:NO CtrlDown:NO AltDown:YES CmdDown:YES];
-                } else if ([application isEqualToString:@"Finder"]) {
-                } else {
-                    [keyUtil simulateKey:@"F" ShftDown:NO CtrlDown:YES AltDown:NO CmdDown:YES];
-                }
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Open Recently Closed Tab"]) {
-                if (![application isEqualToString:@"Safari"]) {
-                    [keyUtil simulateKey:@"T" ShftDown:YES CtrlDown:NO AltDown:NO CmdDown:YES];
-                } else {
-                    [keyUtil simulateKey:@"Z" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                }
-            } else if ([command isEqualToString:@"Close / Close Tab"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                [keyUtil simulateKey:@"W" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Quit"]) {
-                //if the user's using VMware/RDC, should we send cmd+q or alt+f4 ?
-                if (![application isEqualToString:@"Finder"]) {
-                    CFTypeRef tmpRef = nil;
-                    if (device != CHARRECOGNITION)
-                        tmpRef = activateWindowAtPosition(x, y);
-                    [keyUtil simulateKey:@"Q" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                    CFSafeRelease(tmpRef);
-                } else {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        NSDictionary *errorInfo;
-                        NSAppleScript *appleScript = [[NSAppleScript alloc] initWithSource:@"tell application \"Finder\" to close every window"];
-                        [appleScript executeAndReturnError:&errorInfo];
-                        [appleScript release];
-                    });
-                }
-            } else if ([command isEqualToString:@"Hide"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                [keyUtil simulateKey:@"H" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Minimize"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                minimizeForemostWindow();
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Zoom"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                maximizeForemostWindow();
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Un-Maximize"]) {
-                CFTypeRef tmpRef = getForemostApp();
-                maximizeWindow(tmpRef, 0);
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Maximize"]) {
-                CFTypeRef tmpRef = getForemostApp();
-                maximizeWindow(tmpRef, 1);
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Maximize Left"]) {
-                CFTypeRef tmpRef = getForemostApp();
-                maximizeWindow(tmpRef, 2);
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Maximize Right"]) {
-                CFTypeRef tmpRef = getForemostApp();
-                maximizeWindow(tmpRef, 3);
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Copy"]) {
-                [keyUtil simulateKey:@"C" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"Paste"]) {
-                [keyUtil simulateKey:@"V" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"New"]) {
-                [keyUtil simulateKey:@"N" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"New Tab"]) {
-                [keyUtil simulateKey:@"T" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"Open"]) {
-                [keyUtil simulateKey:@"O" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"Save"]) {
-                [keyUtil simulateKey:@"S" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqual:@"Launch Finder"] || [command isEqual:@"Launch Browser"] ||
-                       [command isEqual:@"Dashboard"]) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (enAll && generation == gestureGeneration) [JTApplicationLauncher launch:command];
-                });
-            } else if ([command isEqualToString:@"Middle Click"]) {
-                CGEventRef eventRef;
-
-                CGEventRef ourEvent = CGEventCreate(NULL);
-                CGPoint location = CGEventGetLocation(ourEvent);
-                CFRelease(ourEvent);
-
-                eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseDown, location, kCGMouseButtonCenter);
-                CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 2);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-
-                eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, location, kCGMouseButtonCenter);
-                //CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 2);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-            } else if ([command isEqualToString:@"Show Desktop"]) {
-                CoreDockSendNotification(@"com.apple.showdesktop.awake");
-            } /*else if ([command isEqualToString:@"Spaces"]) {
-                CoreDockSendNotification(@"com.apple.workspaces.awake");
-            } */
-            else if ([command isEqualToString:@"Application Windows"]) {
-                CoreDockSendNotification(@"com.apple.expose.front.awake");
-            } else if ([command isEqualToString:@"Mission Control"]) {
-                CoreDockSendNotification(@"com.apple.expose.awake");
-            } else if ([command isEqualToString:@"Launchpad"]) {
-                CoreDockSendNotification(@"com.apple.launchpad.toggle");
-            } else if ([command isEqualToString:@"Left Click"]) {
-                CGEventRef eventRef;
-
-                CGEventRef ourEvent = CGEventCreate(NULL);
-                CGPoint location = CGEventGetLocation(ourEvent);
-                CFRelease(ourEvent);
-
-                eventRef = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, location, kCGMouseButtonLeft);
-                CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 0);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-
-                eventRef = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, location, kCGMouseButtonLeft);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-            } else if ([command isEqualToString:@"Right Click"]) {
-                CGEventRef eventRef;
-
-                CGEventRef ourEvent = CGEventCreate(NULL);
-                CGPoint location = CGEventGetLocation(ourEvent);
-                CFRelease(ourEvent);
-
-                eventRef = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, location, kCGMouseButtonRight);
-                CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 1);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-
-                eventRef = CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, location, kCGMouseButtonRight);
-                CGEventPost(kCGSessionEventTap, eventRef);
-                CFRelease(eventRef);
-            } else if ([command isEqualToString:@"Refresh"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                if ([application isEqualToString:@"Mail"]) {
-                    [keyUtil simulateKey:@"N" ShftDown:YES CtrlDown:NO AltDown:NO CmdDown:YES];
-                } else if ([application isEqualToString:@"Preview"] || [application isEqualToString:@"iChat"]) {
-                } else {
-                    [keyUtil simulateKey:@"R" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                }
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Scroll to Top"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                if ([application isEqualToString:@"Microsoft Word"])
-                    [keyUtil simulateKey:@"Home" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                else
-                    [keyUtil simulateKey:@"Home" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Scroll to Bottom"]) {
-                CFTypeRef tmpRef = nil;
-                if (device != CHARRECOGNITION)
-                    tmpRef = activateWindowAtPosition(x, y);
-                if ([application isEqualToString:@"Microsoft Word"])
-                    [keyUtil simulateKey:@"End" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-                else
-                    [keyUtil simulateKey:@"End" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
-                CFSafeRelease(tmpRef);
-            } else if ([command isEqualToString:@"Application Switcher"]) {
-                CoreDockSendNotification(@"com.apple.appswitcher.awake");
-            } else if ([command isEqualToString:@"Play / Pause"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_PLAY];
-            } else if ([command isEqualToString:@"Next"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_NEXT];
-            } else if ([command isEqualToString:@"Previous"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_PREVIOUS];
-            } else if ([command isEqualToString:@"Volume Up"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_SOUND_UP];
-            } else if ([command isEqualToString:@"Volume Down"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_SOUND_DOWN];
-            } else if ([command isEqualToString:@"Brightness Up"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_BRIGHTNESS_UP];
-            } else if ([command isEqualToString:@"Brightness Down"]) {
-                [keyUtil simulateSpecialKey:NX_KEYTYPE_BRIGHTNESS_DOWN];
-            } else {
-                NSString *path = commandDict[@"OpenFilePath"];
-                if (path) {
-                    dispatch_async(dispatch_get_main_queue(), ^{ openGestureTarget(path, generation); });
-                } else if (commandDict[@"OpenURL"]) {
-                    NSURL *url = [Settings websiteURL:commandDict[@"OpenURL"]];
-                    if (url) dispatch_async(dispatch_get_main_queue(), ^{
-                        if (enAll && generation == gestureGeneration) [NSWorkspace.sharedWorkspace openURL:url];
-                    });
-                }
+                break;
+            case JTActionKindMinimize: minimizeForemostWindow(); break;
+            case JTActionKindZoom: maximizeForemostWindow(); break;
+            case JTActionKindTile: {
+                CFTypeRef app = getForemostApp();
+                maximizeWindow(app, action.code);
+                CFSafeRelease(app);
+                break;
             }
-        } else {
-            // shortcut
-            CFTypeRef tmpRef = nil;
-            if (device != CHARRECOGNITION)
-                tmpRef = activateWindowAtPosition(x, y);
-
-            NSUInteger modifierFlags = [[commandDict objectForKey:@"ModifierFlags"] unsignedIntegerValue];
-            // C6a: captured shortcuts store RAW key codes (physical keys) —
-            // post them without the a[] layout remap used by action commands.
-            [keyUtil simulatePhysicalKeyCode:[[commandDict objectForKey:@"KeyCode"] unsignedShortValue]
-                            ShftDown:(modifierFlags & kCGEventFlagMaskShift) != 0
-                            CtrlDown:(modifierFlags & kCGEventFlagMaskControl) != 0
-                             AltDown:(modifierFlags & kCGEventFlagMaskAlternate) != 0
-                             CmdDown:(modifierFlags & kCGEventFlagMaskCommand) != 0];
-            CFSafeRelease(tmpRef);
-
+            case JTActionKindDock: CoreDockSendNotification(action.text); break;
+            case JTActionKindMedia: [keyUtil simulateSpecialKey:action.code]; break;
+            case JTActionKindCloseFinderWindows:
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!enAll || generation != gestureGeneration) return;
+                    NSAppleScript *script = [[NSAppleScript alloc] initWithSource:@"tell application \"Finder\" to close every window"];
+                    [script executeAndReturnError:NULL];
+                    [script release];
+                });
+                break;
+            case JTActionKindLaunch:
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (enAll && generation == gestureGeneration) [JTApplicationLauncher launch:action.text];
+                });
+                break;
+            case JTActionKindFile:
+                dispatch_async(dispatch_get_main_queue(), ^{ openGestureTarget(action.text, generation); });
+                break;
+            case JTActionKindWebsite: {
+                NSURL *url = [Settings websiteURL:action.text];
+                if (url) dispatch_async(dispatch_get_main_queue(), ^{
+                    if (enAll && generation == gestureGeneration) [NSWorkspace.sharedWorkspace openURL:url];
+                });
+                break;
+            }
         }
+        CFSafeRelease(target);
     }
 
     CFSafeRelease(axui);
@@ -1413,10 +1240,10 @@ static int gestureTrackpadMoveResize(const Finger *data, int nFingers, double ti
 
                         moveResizeFlag = 0;
                     } else if (data[!min].py < fing[1][1]) {
-                        if ([commandForGesture(@"One-Fix One-Slide", TRACKPAD) isEqualToString:@"Move / Resize"] && !isMouseOnEmptySpace())
+                        if ([JTCommandAction continuous:commandForGesture(@"One-Fix One-Slide", TRACKPAD)] == JTActionKindMoveResize && !isMouseOnEmptySpace())
                             type = 1;
                     } else {
-                        if ([commandForGesture(@"One-Fix One-Slide", TRACKPAD) isEqualToString:@"Move / Resize"] && !isMouseOnEmptySpace())
+                        if ([JTCommandAction continuous:commandForGesture(@"One-Fix One-Slide", TRACKPAD)] == JTActionKindMoveResize && !isMouseOnEmptySpace())
                             type = 2;
                     }
                 } else
@@ -1990,8 +1817,8 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
         BOOL left = MIN(x0, x1) < 0.08;
         BOOL right = MAX(x0, x1) > 0.92;
         if ((left || right) && shouldCheck) {
-            chk[0] = [commandForGesture(@"Left-Side Scroll", TRACKPAD) isEqualToString:@"Auto Scroll"];
-            chk[1] = [commandForGesture(@"Right-Side Scroll", TRACKPAD) isEqualToString:@"Auto Scroll"];
+            chk[0] = [JTCommandAction continuous:commandForGesture(@"Left-Side Scroll", TRACKPAD)] == JTActionKindAutoScroll;
+            chk[1] = [JTCommandAction continuous:commandForGesture(@"Right-Side Scroll", TRACKPAD)] == JTActionKindAutoScroll;
             shouldCheck = 0;
         }
         if ((left && chk[0]) || (right && chk[1])) {
@@ -2473,7 +2300,7 @@ static int gestureMagicMouseV(const Finger *data, int nFingers) {
             if (!reset &&
                ((data[min].py > 0.9 && data[min].px <= 0.18) || (data[min].py > 0.8 && data[min].px <= 0.15)) &&
                ((data[!min].py > 0.9 && data[!min].px >= 0.82) || (data[!min].py > 0.8 && data[!min].px >= 0.85)) &&
-               [commandForGesture(@"V-Shape", MAGICMOUSE) isEqualToString:@"Move / Resize"]) {
+               [JTCommandAction continuous:commandForGesture(@"V-Shape", MAGICMOUSE)] == JTActionKindMoveResize) {
                 init = 1;
                 type = 1;
             }
@@ -2715,7 +2542,7 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
             active = YES;
             NSString *command = commandForGesture(@"Thumb", MAGICMOUSE);
             if (generation != mouseGeneration || !enAll || !enMMAll) return 0;
-            if ([command isEqual:@"Quick Tab Switching"]) {
+            if ([JTCommandAction continuous:command] == JTActionKindQuickTabs) {
                 quickTabSwitching = ++session;
                 requestTabSelection();
             } else if ([command isEqual:@"Middle Click"]) {
