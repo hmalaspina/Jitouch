@@ -1,0 +1,32 @@
+name: Jitouch
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jitouch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Build and verify the app
+        run: |
+          xcodebuild -project jitouch/Jitouch/Jitouch.xcodeproj -scheme Jitouch \
+            -configuration Release -derivedDataPath build build
+          codesign --verify --deep --strict build/Build/Products/Release/Jitouch.app
+      - name: Test with simulated input and isolated preferences
+        run: jitouch/Tests/run.sh
+      - name: Test with AddressSanitizer and UndefinedBehaviorSanitizer
+        run: jitouch/Tests/run.sh --sanitize
