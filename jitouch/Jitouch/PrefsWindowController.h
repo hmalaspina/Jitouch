@@ -29,6 +29,15 @@
     NSTextField *trackpadPlaceholder;
     NSTextField *magicMousePlaceholder;
     NSTextField *recognitionPlaceholder;
+
+    // C4a: "−" (remove mapping) buttons of the device tabs' bottom bars.
+    // Each button is tagged with its device (TRACKPAD/MAGICMOUSE/CHARRECOGNITION)
+    // so a single action (removeCommand:) serves all three tabs; a "+" button
+    // will be added to the same bars in a later increment.
+    // Not retained (MRC): buttons are owned by the view hierarchy.
+    NSButton *trackpadRemoveButton;
+    NSButton *magicMouseRemoveButton;
+    NSButton *recognitionRemoveButton;
 }
 
 + (PrefsWindowController *)sharedController;
