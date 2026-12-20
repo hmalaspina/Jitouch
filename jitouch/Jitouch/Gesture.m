@@ -7,6 +7,7 @@
 //
 
 #import "Gesture.h"
+#import "Jitouch-Swift.h"
 #import <math.h>
 #import <unistd.h>
 #import <os/lock.h>
@@ -59,7 +60,6 @@ static const int magicTrackpadFamilyIDs[] = {
 #define IGNOREMOUSE 6
 #define IGNOREKEY 7
 
-#define PI 3.1415926535897932384626433832795028841971
 
 // to suppress "'CGPostKeyboardEvent' is deprecated" warnings
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -175,29 +175,12 @@ static NSMutableDictionary *sizeHistoryDict;
 
 static KeyUtility *keyUtil;
 
-/* Character Recognizer Begin */
-typedef struct {
-    float deg, span;
-    int type;
-} DegreeSpan;
-typedef struct {
-    DegreeSpan ds[10];
-    const char *ch;
-    int step;
-    float score;
-} Character;
-// Mouse recognition runs on the event tap, trackpad recognition on the
-// multitouch callback. They share templates but update independent scores.
-static Character chars[100], mouseChars[100];
-static int nChars;
-
-static float normPdf[201];
-static float normIPdf[201];
+// Each callback stream owns its recognizer's mutable stroke state.
+static JTStrokeRecognizer *trackpadStroke;
+static JTStrokeRecognizer *mouseDrawing;
 static void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp);
 static void trackpadRecognizerOne(const Finger *data, int nFingers, double timestamp);
 static int mouseRecognizer(float x, float y, int step);
-static void initChars(void);
-static void initNormPdf(void);
 static _Atomic(int) isTrackpadRecognizing, isMouseRecognizing;
 static _Atomic(int) cancelTrackpadRecognition;
 // Mouse drawing and its timer belong to the main event tap.
@@ -212,7 +195,6 @@ static void stopMouseHint(void) {
     [mouseHintTimer release];
     mouseHintTimer = nil;
 }
-/* Character Recognizer End */
 
 
 static double lenSqr(double x1, double y1, double x2, double y2) {
@@ -3021,15 +3003,19 @@ static void startDevices(void) {
         startDevice((MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i));
 }
 
-static void reloadDevices(void (^restart)(void)) {
-    NSCAssert(NSThread.isMainThread, @"Device changes must run on the main thread");
-    unsigned generation = ++reloadGeneration;
+static void stopDevices(void) {
     if (deviceList) {
         for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++)
             stopDevice((MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i));
         CFRelease(deviceList);
         deviceList = NULL;
     }
+}
+
+static void reloadDevices(void (^restart)(void)) {
+    NSCAssert(NSThread.isMainThread, @"Device changes must run on the main thread");
+    unsigned generation = ++reloadGeneration;
+    stopDevices();
     turnOffGestures();
     // Give the driver time to settle without sleeping in the event tap's run loop.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -3440,9 +3426,8 @@ static int eventTapTries = 0;
         lastTwoFingerTime = lastThreeFingerTime = 0;
 
         // Character Recognizer
-        initNormPdf();
-        initChars();
-        memcpy(mouseChars, chars, sizeof(chars));
+        trackpadStroke = [[JTStrokeRecognizer alloc] init];
+        mouseDrawing = [[JTStrokeRecognizer alloc] init];
 
         startDevices();
 
@@ -3494,571 +3479,13 @@ static int eventTapTries = 0;
 
 #pragma mark - Character Recognizer
 
-static void initNormPdf(void) {
-    float mn = 10, mx = -1;
-    float lo = 0.5, hi = 1;
-    for (int i = -100; i <= 100; i++) {
-        normPdf[i + 100] = 1 / sqrt(2*PI*0.3*0.3) * exp(-(i/100.0) * (i/100.0) / (2*0.3*0.3));
-        if (normPdf[i + 100] < mn)
-            mn = normPdf[i + 100];
-        if (normPdf[i + 100] > mx)
-            mx = normPdf[i + 100];
-    }
-    for (int i = -100; i <= 100; i++) {
-        normPdf[i + 100] = (normPdf[i + 100] - mn) * (hi - lo) / (mx - mn) + lo;
-    }
-
-    mn = 10; mx = -1;
-    lo = 0.1; hi = 1.5;
-    for (int i = -100; i <= 100; i++) {
-        normIPdf[i + 100] = 1 / sqrt(2*PI*0.3*0.3) * exp(-(i/100.0) * (i/100.0) / (2*0.3*0.3));
-        if (normIPdf[i + 100] < mn)
-            mn = normIPdf[i + 100];
-        if (normIPdf[i + 100] > mx)
-            mx = normIPdf[i + 100];
-    }
-    for (int i = -100; i <= 100; i++) {
-        normIPdf[i + 100] = (normIPdf[i + 100] - mn) * (hi - lo) / (mx - mn) + lo;
-    }
-}
-
-static float getScore(const float *pdf, float input, float deg, float span) {
-    for (int i = -1; i <= 1; i++) {
-        if (input + 2*PI*i >= deg-span && input + 2*PI*i <= deg + span)
-            return pdf[(int)(100 + ((input + 2*PI*i - deg) / span) * 100)];
-    }
-    return 0;
-}
-
-static void setDegreeSpan(DegreeSpan *ds, float deg, float span) {
-    ds->deg = deg * PI / 180.0f;
-    ds->span = span * PI / 180.0f;
-}
-
-static void initChars(void) {
-    int c2 = 0;
-    nChars = 0;
-
-    chars[nChars].ch = "A";
-    setDegreeSpan(&chars[nChars].ds[c2++], 65, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -65, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "B";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 50);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    /*setDegreeSpan(&chars[nChars].ds[c2++], 0, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 180, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 180, 30);*/
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "C";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -0, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "D";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "E";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "F";
-    setDegreeSpan(&chars[nChars].ds[c2++], -180, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "G";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "H";
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 60);
-    //setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Down";
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Up";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-    /*
-     chars[nChars].ch = "Down-Up";
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "Up-Down";
-     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;*/
-    chars[nChars].ch = "Y";
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -120, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "J";
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 170, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "K";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "L";
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "M";
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "N";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "O";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "P";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Q";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 110, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "R";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "S";
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 50);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "T";
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "U";
-    setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "V";
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "W";
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 60, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "X";
-    setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-
-
-    chars[nChars].ch = "Z";
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-    /*
-     chars[nChars].ch = "1";
-     setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "2";
-     setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "3";
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "4";
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-
-     chars[nChars].ch = "5";
-     setDegreeSpan(&chars[nChars].ds[c2++], 180, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "6";
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "7";
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "8";
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "9";
-     setDegreeSpan(&chars[nChars].ds[c2++], 135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -135, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], 45, 30);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "Up";
-     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-     */
-
-    chars[nChars].ch = "Left";
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 35);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Right";
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 35);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Left-Right";
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Right-Left";
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 30);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-     chars[nChars].ch = "/ Down";
-     setDegreeSpan(&chars[nChars].ds[c2++], -120, 25);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "/ Up";
-     setDegreeSpan(&chars[nChars].ds[c2++], 60, 25);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-
-     chars[nChars].ch = "\\ Down";
-     setDegreeSpan(&chars[nChars].ds[c2++], -60, 25);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "\\ Up";
-     setDegreeSpan(&chars[nChars].ds[c2++], 120, 25);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-
-    chars[nChars].ch = "Up-Left";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Up-Right";
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Left-Up";
-    setDegreeSpan(&chars[nChars].ds[c2++], 180, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
-
-    chars[nChars].ch = "Right-Up";
-    setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-    setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++;
-    /*
-     chars[nChars].ch = "Down-Left";
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 180, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-     */
-    /*
-     chars[nChars].ch = "[RUL]";
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 180, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "[RUD]";
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-
-     chars[nChars].ch = "[RUR]";
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-     */
-    /*
-     int i, j;
-     for (i = nChars-1; i >= 0; i--) {
-     chars[nChars].ch = chars[i].ch + 'a' - 'A';
-     for (j = 0; chars[i].ds[j].span > 0; j++);
-
-     for (j--; j >= 0; j--)
-     setDegreeSpan(&chars[nChars].ds[c2++], chars[i].ds[j].deg > 0?chars[i].ds[j].deg*180/pi-180:chars[i].ds[j].deg*180/pi + 180, chars[i].ds[j].span*180/pi);
-     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-     nChars++; c2 = 0;
-     }
-
-     */
-}
-
-static BOOL advanceStep(Character *chars, float deg) {
-    float highestScore = -1e5;
-    for (int i = 0; i < nChars; i++) {
-        if (chars[i].ds[chars[i].step].span > 0) {
-            float lo = chars[i].ds[chars[i].step].deg - chars[i].ds[chars[i].step].span;
-            float hi = chars[i].ds[chars[i].step].deg + chars[i].ds[chars[i].step].span;
-
-            if (lo < - PI)
-                lo += 2*PI;
-            if (hi > PI)
-                hi -= 2*PI;
-
-            if ((lo < hi && deg >= lo && deg <= hi) ||
-                 (lo > hi && (deg >= lo || deg <= hi)))
-                chars[i].step++;
-        }
-        if (chars[i].step > 0) {
-            chars[i].score += getScore(normPdf, deg, chars[i].ds[chars[i].step-1].deg, chars[i].ds[chars[i].step-1].span);
-            float penalty = getScore(normIPdf, deg,
-                                     chars[i].ds[chars[i].step-1].deg > 0 ? chars[i].ds[chars[i].step-1].deg-PI : chars[i].ds[chars[i].step-1].deg+PI,
-                                     PI - chars[i].ds[chars[i].step-1].span);
-            if (chars[i].ds[chars[i].step].span < 0)
-                chars[i].score -= 2 * penalty;
-            else
-                chars[i].score -= penalty;
-
-        } else {
-            chars[i].score -= getScore(normIPdf, deg,
-                                       chars[i].ds[0].deg > 0 ? chars[i].ds[0].deg-PI : chars[i].ds[0].deg+PI, PI - chars[i].ds[0].span);
-        }
-        if (chars[i].score > highestScore)
-            highestScore = chars[i].score;
-
-    }
-    return highestScore >= -5;
-}
-
-static const char *finalizeStep(Character *chars, float x1, float y1, float x2, float y2, float top, float bottom, float left, float right) {
-    int out = -1;
-    if (top == bottom)
-        top = bottom + 1e-8;
-    if (right == left)
-        right = left + 1e-8;
-    for (int i = 0; i < nChars; i++) {
-        if (strcmp(chars[i].ch, "H") == 0 && out != -1 && strcmp(chars[out].ch, "B") == 0)
-            continue;
-
-        if (strcmp(chars[i].ch, "J") == 0 && out != -1 && strcmp(chars[out].ch, "Y") == 0)
-            continue;
-
-        if ((strcmp(chars[i].ch, "D") == 0 && (y2-y1)/(top-bottom) > 0.2) ||
-           (strcmp(chars[i].ch, "P") == 0 && (y2-y1)/(top-bottom) < 0.2))
-            continue;
-
-        if (strcmp(chars[i].ch, "N") == 0 && (y2-y1)/(top-bottom) < 0.3)
-            continue;
-
-        if (strcmp(chars[i].ch, "Y") == 0 && (y1-y2)/(top-bottom) < 0.5)
-            continue;
-
-        if ((strcmp(chars[i].ch, "O") == 0 && (y2-y1)/(top-bottom) < -0.2) ||
-           (strcmp(chars[i].ch, "G") == 0 && (y2-y1)/(top-bottom) > -0.2))
-            continue;
-
-        if ((strcmp(chars[i].ch, "T") == 0 ||
-           strcmp(chars[i].ch, "F") == 0 ||
-           strcmp(chars[i].ch, "Left-Up") == 0 ||
-            strcmp(chars[i].ch, "Right-Up") == 0) && (top-bottom)/(right-left) < 0.2)
-            continue;
-
-        if ((strcmp(chars[i].ch, "L") == 0 ||
-            strcmp(chars[i].ch, "Up-Left") == 0 ||
-            strcmp(chars[i].ch, "Up-Right") == 0) && (right-left)/(top-bottom) < 0.2)
-            continue;
-
-        /*if ((strcmp(chars[i].ch, "L") == 0 ||
-            strcmp(chars[i].ch, "") == 0 ||
-            strcmp(chars[i].ch, "Right-Up") == 0 ||
-            strcmp(chars[i].ch, "Left-Up") == 0) && (top-bottom)/(right-left) < 0.2)
-            continue;
-        */
-        if (chars[i].ds[chars[i].step].span < 0 && (out == -1 || chars[i].score > chars[out].score))
-            out = i;
-    }
-    /*
-     if (chars[out].ch[0] == 'N') {
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)55, true );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)45, true );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)45, false );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)55, false );
-     } else if (chars[out].ch[0] == 'S') {
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)55, true );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)1, true );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)1, false );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)55, false );
-     } else if (chars[out].ch[0] == 'O') {
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)55, true );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)31, true );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)31, false );
-     CGPostKeyboardEvent((CGCharCode)0, (CGKeyCode)55, false );
-     }*/
-    if (out == -1 || chars[out].score < 0)
-        return "?";
-    return chars[out].ch;
-}
-
-static void clearStep(Character *chars) {
-    for (int i = 0; i < nChars; i++) {
-        chars[i].step = 0;
-        chars[i].score = 0;
-    }
-}
-
-static float hint_firstPos[2], hint_x, hint_y, hint_top, hint_bottom, hint_left, hint_right;
+static float hintDeltaY, hintWidth, hintHeight;
 static const float hintWaitTime = 0.3f;
 static const char *emptyString = "";
 
 - (void)showHintTimer:(NSTimer *)aTimer {
-    [gestureWindow setHintText: finalizeStep(mouseChars, hint_firstPos[0], hint_firstPos[1], hint_x, hint_y, hint_top, hint_bottom, hint_left, hint_right)];
+    NSString *hint = [mouseDrawing resultWithDeltaY:hintDeltaY width:hintWidth height:hintHeight];
+    [gestureWindow setHintText:hint.UTF8String];
 }
 
 // AppKit window layout must not delay the event tap. Discard pending
@@ -4088,7 +3515,7 @@ static int mouseRecognizer(float x, float y, int step) {
             lpos[1] = y;
             firstPos[0] = lpos[0];
             firstPos[1] = lpos[1];
-            clearStep(mouseChars);
+            [mouseDrawing reset];
             top = -10000;
             bottom = 10000;
             left = 10000;
@@ -4115,7 +3542,7 @@ static int mouseRecognizer(float x, float y, int step) {
         if (lenSqr(lpos[0], lpos[1], x, y) > dst) {
             @autoreleasepool {
                 float deg = atan2(y - lpos[1], x - lpos[0]);
-                if (!advanceStep(mouseChars, deg)) {
+                if (![mouseDrawing advance:deg]) {
                     // Consume this drag through mouse-up without replaying a click.
                     mouseDrawingCancelled = YES;
                     stopMouseHint();
@@ -4149,14 +3576,9 @@ static int mouseRecognizer(float x, float y, int step) {
                                                         selector:@selector(showHintTimer:)
                                                         userInfo:nil
                                                          repeats:NO] retain];
-                hint_firstPos[0] = firstPos[0];
-                hint_firstPos[1] = firstPos[1];
-                hint_x = x;
-                hint_y = y;
-                hint_top = top;
-                hint_bottom = bottom;
-                hint_left = left;
-                hint_right = right;
+                hintDeltaY = y - firstPos[1];
+                hintWidth = right - left;
+                hintHeight = top - bottom;
             }
         }
     } else if (step == 2) {
@@ -4165,8 +3587,7 @@ static int mouseRecognizer(float x, float y, int step) {
         [gestureWindow clear];
         [gestureWindow orderOut:nil];
         if (mouseDrawingCancelled) return 0;
-        NSString *command = [NSString stringWithUTF8String:finalizeStep(mouseChars, firstPos[0], firstPos[1],
-                                                                       x, y, top, bottom, left, right)];
+        NSString *command = [mouseDrawing resultWithDeltaY:y - firstPos[1] width:right - left height:top - bottom];
         dispatchCommand(command, CHARRECOGNITION);
         return 1;
     }
@@ -4191,7 +3612,7 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
     }
     static const float dst = 0.0002;
 
-    static float firstPos[2];
+    static float firstY;
     static float top, bottom, left, right;
     static double sttime = -1;
     static float fing[2][2];
@@ -4239,10 +3660,9 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                     isTrackpadRecognizing = 1;
                     lpos[0] = data[0].px;
                     lpos[1] = data[0].py;
-                    firstPos[0] = lpos[0];
-                    firstPos[1] = lpos[1];
+                    firstY = lpos[1];
 
-                    clearStep(chars);
+                    [trackpadStroke reset];
                     top = 0;
                     bottom = 1;
                     left = 1;
@@ -4274,9 +3694,8 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
             @autoreleasepool {
                 mouseClick(8, mx, my);
                 if (!cancelTrackpadRecognition && nFingers == 0) {
-                    NSString *commandString = [[NSString alloc] initWithUTF8String:finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
+                    NSString *commandString = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
                     dispatchCommandForGeneration(commandString, CHARRECOGNITION, generation);
-                    [commandString release];
                 }
                 cancelTrackpadRecognition = 0;
                 updateTrackpadDrawing(generation, ^{
@@ -4287,8 +3706,8 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
             isTrackpadRecognizing = 0;
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
-                const char *hint = finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right);
-                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });
+                NSString *hint = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint.UTF8String]; });
                 hintTime = -1;
             }
 
@@ -4302,7 +3721,7 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                 left = data[0].px;
             if (lenSqr(lpos[0], lpos[1], data[0].px, data[0].py) > dst) {
                 float deg = atan2(data[0].py - lpos[1], data[0].px - lpos[0]);
-                if (!advanceStep(chars, deg)) cancelTrackpadRecognition = 1;
+                if (![trackpadStroke advance:deg]) cancelTrackpadRecognition = 1;
                 @autoreleasepool {
                     lpos[0] = data[0].px;
                     lpos[1] = data[0].py;
@@ -4331,7 +3750,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
     }
     static const float dst = 0.0002;
 
-    static float firstPos[2];
+    static float firstY;
     static float top, bottom, left, right;
     static float fing[2][2];
     static double sttime;
@@ -4360,13 +3779,12 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 isTrackpadRecognizing = 2;
                 lpos[0] = x;
                 lpos[1] = y;
-                firstPos[0] = lpos[0];
-                firstPos[1] = lpos[1];
+                firstY = lpos[1];
                 fing[0][0] = data[0].px;
                 fing[0][1] = data[0].py;
                 fing[1][0] = data[1].px;
                 fing[1][1] = data[1].py;
-                clearStep(chars);
+                [trackpadStroke reset];
                 top = 0;
                 bottom = 1;
                 left = 1;
@@ -4390,7 +3808,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
             @autoreleasepool {
                 if (!cancelTrackpadRecognition && distCounter == -1) {
                     if (nFingers != 3) {
-                        NSString *command = [NSString stringWithUTF8String:finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
+                        NSString *command = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
                         dispatchCommandForGeneration(command, CHARRECOGNITION, generation);
                     }
                 }
@@ -4404,8 +3822,8 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
-                const char *hint = finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right);
-                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });
+                NSString *hint = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
+                updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint.UTF8String]; });
                 hintTime = -1;
             }
 
@@ -4422,7 +3840,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 left = x;
             if (lenSqr(lpos[0], lpos[1], x, y) > dst) {
                 float deg = atan2(y - lpos[1], x - lpos[0]);
-                if (!advanceStep(chars, deg)) cancelTrackpadRecognition = 1;
+                if (![trackpadStroke advance:deg]) cancelTrackpadRecognition = 1;
                 @autoreleasepool {
                     if (distCounter >= 0) {
                         distCounter++;
@@ -4473,7 +3891,9 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 #pragma mark -
 
 - (void) dealloc {
-    CFRelease(deviceList);
+    stopDevices();
+    [trackpadStroke release];
+    [mouseDrawing release];
     [super dealloc];
 }
 

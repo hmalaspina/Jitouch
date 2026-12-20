@@ -71,9 +71,8 @@ static void testInvalidPreferences(void) {
 // Each angle is one movement sample. Run the same traces through both
 // independent recognizers before and after changes to the scoring engine.
 static void testRecognition(void) {
-    initNormPdf();
-    initChars();
-    memcpy(mouseChars, chars, sizeof(chars));
+    JTStrokeRecognizer *pad = [[[JTStrokeRecognizer alloc] init] autorelease];
+    JTStrokeRecognizer *mouse = [[[JTStrokeRecognizer alloc] init] autorelease];
     const struct { const char *name; int count; int angles[8]; } traces[] = {
         {"?", 0, {}}, {"Right", 2, {0, 0}}, {"Left", 2, {179, -179}},
         {"Up", 2, {90, 90}}, {"Down", 2, {-90, -90}},
@@ -83,13 +82,13 @@ static void testRecognition(void) {
         {"L", 2, {-90, 0}}, {"U", 3, {-90, 0, 90}},
     };
     for (size_t i = 0; i < sizeof(traces)/sizeof(traces[0]); i++) {
-        clearStep(chars);
-        clearStep(mouseChars);
+        [pad reset];
+        [mouse reset];
         float x = 0, y = 0, top = 0, bottom = 0, left = 0, right = 0;
         for (int j = 0; j < traces[i].count; j++) {
             float angle = traces[i].angles[j] * M_PI / 180;
-            assert(advanceStep(chars, angle));
-            assert(advanceStep(mouseChars, angle));
+            assert([pad advance:angle]);
+            assert([mouse advance:angle]);
             x += cosf(angle);
             y += sinf(angle);
             top = fmaxf(top, y);
@@ -97,19 +96,26 @@ static void testRecognition(void) {
             left = fminf(left, x);
             right = fmaxf(right, x);
         }
-        assert(!strcmp(traces[i].name, finalizeStep(chars, 0, 0, x, y, top, bottom, left, right)));
-        assert(!strcmp(traces[i].name, finalizeStep(mouseChars, 0, 0, x, y, top, bottom, left, right)));
+        assert(!strcmp(traces[i].name, [pad resultWithDeltaY:y width:right-left height:top-bottom].UTF8String));
+        assert(!strcmp(traces[i].name, [mouse resultWithDeltaY:y width:right-left height:top-bottom].UTF8String));
     }
+    // A boundary sample where rounding to the next score bin delayed cancellation.
+    const int angles[] = {8, 142, -159, 176, -120, -159, 108, -100, -31, 72, 10, 51,
+                          159, 128, 141, -87, -124, -46, -8, 67, 145, -100};
+    [pad reset];
+    for (int i = 0; i < 22; i++)
+        assert([pad advance:angles[i] * M_PI / 180] == (i < 21));
+    assert(![pad advance:NAN]);
+    assert([[mouse resultWithDeltaY:0 width:1 height:1] isEqual:@"U"]);
     puts("PASS character and direction traces on both input devices");
 }
 
 static void testCancelledDrawing(void) {
-    initNormPdf();
-    initChars();
-    memcpy(mouseChars, chars, sizeof(chars));
+    mouseDrawing = [[JTStrokeRecognizer alloc] init];
     mouseRecognizer(0, 0, 0);
-    for (int i = 0; i < nChars; i++) mouseChars[i].score = -100;
-    assert(mouseRecognizer(10, 10, 1));
+    // The original engine cancels after 22 consecutive reversals.
+    for (int i = 0; i < 21; i++) assert([mouseDrawing advance:i % 2 ? M_PI : 0]);
+    assert(mouseRecognizer(-10, 0, 1));
     assert(mouseDrawingCancelled && !cancelTrackpadRecognition && !mouseHintTimer);
     assert(mouseRecognizer(20, 20, 1));
     assert(!mouseRecognizer(30, 30, 2));
@@ -118,6 +124,8 @@ static void testCancelledDrawing(void) {
     assert(!mouseDrawingCancelled && cancelTrackpadRecognition);
     turnOffGestures();
     assert(!mouseRecognizer(10, 10, 2));
+    [mouseDrawing release];
+    mouseDrawing = nil;
     puts("PASS cancelled mouse strokes stay cancelled through release, independently of trackpad");
 }
 
