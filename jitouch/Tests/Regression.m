@@ -474,6 +474,25 @@ static void testDeviceControls(void) {
     puts("PASS SwiftUI device bindings: independent switches, handedness, drawing modes and mouse button");
 }
 
+static void testMappingEditor(void) {
+    NSDictionary *entry = @{@"Gesture":@"A", @"Command":@"Open", @"Enable":@YES,
+                            @"OpenURL":@"https://example.org", @"Extra":@42};
+    NSDictionary *app = @{@"Application":@"Finder", @"Gestures":@[entry], @"Extra":@"kept"};
+    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:@[app]] autorelease];
+    assert(![editor appendApplication:@"Finder" path:@""]);
+    assert(![editor remove:1 gesture:NSNotFound]);
+    NSDictionary *shortcut = @{@"Command":@"⌘Q", @"KeyCode":@12, @"ModifierFlags":@1048576};
+    assert([editor update:0 gesture:0 value:@"Shortcut…" file:nil website:nil shortcut:shortcut]);
+    NSDictionary *result = editor.commands[0][@"Gestures"][0];
+    assert([editor.commands[0][@"Extra"] isEqual:@"kept"] && [result[@"Extra"] isEqual:@42]);
+    assert(!result[@"OpenURL"] && ![result[@"IsAction"] boolValue] && [result[@"KeyCode"] intValue] == 12);
+    assert(entry[@"OpenURL"] && !entry[@"KeyCode"]);
+    assert([editor update:0 gesture:0 value:@NO file:nil website:nil shortcut:nil]);
+    assert(![editor.commands[0][@"Gestures"][0][@"Enable"] boolValue]);
+    assert([result[@"Enable"] boolValue]);
+    puts("PASS mapping editor: isolated edits, opaque fields, duplicate apps and physical shortcuts");
+}
+
 static void testMappingEdits(void) {
     [Settings setKey:@"LastTab" with:@"Characters"];
     [Settings setKey:@"RecognitionCommands" with:@[@{@"Application":@"All Applications", @"Gestures":@[
@@ -873,6 +892,7 @@ int main(void) {
         testCalibration();
         testDevicePanels();
         testDeviceControls();
+        testMappingEditor();
         testMappingEdits();
         testEventScheduling();
         testResolutionRules();

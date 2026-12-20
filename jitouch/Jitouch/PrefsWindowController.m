@@ -970,23 +970,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return YES;
 }
 
-// Deep mutable copy of a commands tree (apps -> gestures -> gesture dicts).
-// Containers loaded from the plist or received through distributed
-// notifications can be immutable, so edits are applied on a mutable copy
-// which is then written back into BOTH the device global and settings.
-- (NSMutableArray *)mutableCommandTreeCopy:(NSArray *)commands {
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:commands
-                                                              format:NSPropertyListBinaryFormat_v1_0
-                                                             options:0
-                                                               error:NULL];
-    if (data == nil)
-        return nil;
-    return [NSPropertyListSerialization propertyListWithData:data
-                                                     options:NSPropertyListMutableContainersAndLeaves
-                                                      format:NULL
-                                                       error:NULL];
-}
-
 - (NSString *)chooseFileForPath:(NSString *)path {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.message = @"Choose an application, file, or folder. Jitouch asks before running an AppleScript.";
@@ -1087,27 +1070,12 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (appIndex == NSNotFound || gestureIndex == NSNotFound)
         return;
 
-    // Apply the edit on a deep mutable copy (see mutableCommandTreeCopy:).
-    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
-    if (newCommands == nil)
-        return;
-    NSMutableDictionary *newGesture = [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] objectAtIndex:gestureIndex];
-    if (isCommand) {
-        [newGesture removeObjectForKey:@"OpenFilePath"];
-        [newGesture removeObjectForKey:@"OpenURL"];
-        if (filePath) newGesture[@"OpenFilePath"] = filePath;
-        if (website) newGesture[@"OpenURL"] = website;
-        newGesture[@"Command"] = shortcut[@"Command"] ?: newValue;
-        newGesture[@"IsAction"] = @(shortcut == nil);
-        newGesture[@"ModifierFlags"] = shortcut[@"ModifierFlags"] ?: @0;
-        newGesture[@"KeyCode"] = shortcut[@"KeyCode"] ?: @0;
-    } else {
-        [newGesture setObject:newValue forKey:@"Enable"];
-    }
-
+    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    if (![editor update:appIndex gesture:gestureIndex value:newValue file:filePath website:website shortcut:shortcut]) return;
+    NSArray *newCommands = editor.commands;
     if ([self saveEditedRows:newCommands inOutline:outlineView] && shortcut) {
         PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
-        [self rememberShortcut:newGesture inMenu:column.commands];
+        [self rememberShortcut:newCommands[appIndex][@"Gestures"][gestureIndex] inMenu:column.commands];
     }
 }
 
@@ -1119,19 +1087,13 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSArray *commands = [self commandsForOutlineView:outline];
     NSUInteger index = [commands indexOfObjectIdenticalTo:app];
     if (index == NSNotFound || ![app[@"Gestures"] count]) return;
-    BOOL enable = NO;
-    for (NSDictionary *entry in app[@"Gestures"])
-        if (![entry[@"Enable"] boolValue]) { enable = YES; break; }
-    NSMutableArray *updated = [self mutableCommandTreeCopy:commands];
-    if (!updated) return;
-    for (NSMutableDictionary *entry in updated[index][@"Gestures"])
-        entry[@"Enable"] = @(enable);
-    [self saveEditedRows:updated inOutline:outline];
+    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    if ([editor toggleAll:index]) [self saveEditedRows:editor.commands inOutline:outline];
 }
 
 - (BOOL)saveEditedRows:(NSArray *)newCommands inOutline:(NSOutlineView *)outlineView {
     NSArray *commands = [self commandsForOutlineView:outlineView];
-    // Edits replace every dictionary. Restore disclosure and selection by
+    // The edited application gets a new identity. Restore disclosure and selection by
     // position because changing a value does not change the tree structure.
     NSMutableIndexSet *expanded = [NSMutableIndexSet indexSet];
     for (NSUInteger i = 0; i < commands.count; i++)
@@ -1228,18 +1190,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (appIndex == NSNotFound || (!isAppRow && gestureIndex == NSNotFound))
         return;
 
-    // Apply the removal on a deep mutable copy (see mutableCommandTreeCopy:).
-    [[commands retain] autorelease]; // keep the old tree alive across the swap
-    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
-    if (newCommands == nil)
-        return;
-    if (isAppRow) {
-        [newCommands removeObjectAtIndex:appIndex]; // whole app rule, gestures included
-    } else {
-        [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] removeObjectAtIndex:gestureIndex];
-    }
-
-    if (![self saveCommands:newCommands forKey:prefsKey]) return;
+    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    if (![editor remove:appIndex gesture:gestureIndex] || ![self saveCommands:editor.commands forKey:prefsKey]) return;
 
     if (isAppRow) {
         [self reloadDeviceOutlines];
@@ -1292,40 +1244,15 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSString *gestureName = [self runMappingPanelForDevice:device gestures:choices appName:app[@"Application"] editing:old != nil];
     if (!gestureName || [gestureName isEqual:old[@"Gesture"]] || commands != [self commandsForOutlineView:outlineView]) return;
 
-    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
-    if (!newCommands) return;
-    NSMutableArray *newGestures = newCommands[appIndex][@"Gestures"];
-    if (old) {
-        NSUInteger index = [app[@"Gestures"] indexOfObjectIdenticalTo:old];
-        if (index == NSNotFound) return;
-        [newGestures removeObjectAtIndex:index];
-    }
-
+    NSUInteger index = old ? [app[@"Gestures"] indexOfObjectIdenticalTo:old] : NSNotFound;
+    if (old && index == NSNotFound) return;
+    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
     NSString *fixed = [GestureCatalog fixedCommandForGesture:gestureName device:device];
-    NSMutableDictionary *newGesture;
-    if (old && !fixed && ![GestureCatalog fixedCommandForGesture:old[@"Gesture"] device:device]) {
-        newGesture = [[old mutableCopy] autorelease];
-        newGesture[@"Gesture"] = gestureName;
-    } else {
-        newGesture = [NSMutableDictionary dictionaryWithDictionary:@{
-            @"Gesture":gestureName, @"Command":fixed ?: @"-", @"IsAction":@YES,
-            @"ModifierFlags":@0, @"KeyCode":@0, @"Enable":old[@"Enable"] ?: @YES
-        }];
-    }
-    NSString *prefsKey = [self prefsKeyForDevice:device];
-
-    // Keep mappings in catalog order.
-    NSArray *allGestures = [GestureCatalog gesturesForDevice:device];
-    NSUInteger newGestureIndex = [allGestures indexOfObject:gestureName];
-    NSUInteger j, count2 = [newGestures count];
-    for (j = 0; j < count2; j++) {
-        NSUInteger currentGestureIndex = [allGestures indexOfObject:[[newGestures objectAtIndex:j] objectForKey:@"Gesture"]];
-        if (currentGestureIndex > newGestureIndex)
-            break;
-    }
-    [newGestures insertObject:newGesture atIndex:j];
-
-    if (![self saveCommands:newCommands forKey:prefsKey]) return;
+    BOOL wasFixed = old && [GestureCatalog fixedCommandForGesture:old[@"Gesture"] device:device] != nil;
+    if (![editor insert:gestureName app:appIndex replacing:index catalog:[GestureCatalog gesturesForDevice:device]
+                  fixed:fixed wasFixed:wasFixed]) return;
+    NSArray *newCommands = editor.commands;
+    if (![self saveCommands:newCommands forKey:[self prefsKeyForDevice:device]]) return;
 
     [outlineView reloadData];
     [self expandDeviceOutlines];
@@ -1333,7 +1260,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     // Select the new row and scroll it into view, so the
     // user can immediately pick a command with the Command popup (C3).
-    NSInteger newRow = [outlineView rowForItem:[newGestures objectAtIndex:j]];
+    NSInteger newRow = [outlineView rowForItem:newCommands[appIndex][@"Gestures"][editor.insertedIndex]];
     if (newRow >= 0) {
         [outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:newRow] byExtendingSelection:NO];
         [outlineView scrollRowToVisible:newRow];
@@ -1490,28 +1417,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (commands == nil)
         commands = [NSArray array];
 
-    // The command resolver indexes rules by application name.
-    for (NSDictionary *app in commands) {
-        if ([[app objectForKey:@"Application"] isEqualToString:name])
-            return; // silent abort
-    }
-
-    // New app rule with an empty gesture list. This is legitimate: the engine
-    // fallback (app -> "All Unassigned Gestures" -> "All Applications")
-    // applies as-is; gestures are added later with the "+" button (C4b).
-    NSMutableDictionary *newApp = [NSMutableDictionary dictionaryWithObjectsAndKeys:
-                                   name, @"Application",
-                                   path, @"Path",
-                                   [NSMutableArray array], @"Gestures",
-                                   nil];
-
-    // Append on a deep mutable copy (see mutableCommandTreeCopy:).
-    [[commands retain] autorelease]; // keep the old tree alive across the swap
-    NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
-    if (newCommands == nil)
-        return;
-    [newCommands addObject:newApp];
-
+    JTMappingEditor *editor = [[[JTMappingEditor alloc] initWithCommands:commands] autorelease];
+    if (![editor appendApplication:name path:path ?: @""]) return;
+    NSArray *newCommands = editor.commands;
     if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
     // The app count changed: reloadDeviceOutlines refreshes every outline,
@@ -1712,13 +1620,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSArray *defaultTree = [Settings defaultCommandsForDevice:device];
     if (defaultTree == nil)
         return; // unknown device: nothing to restore
-    // Mutable copy of the default tree: the plist round-trip guarantees
-    // mutable containers (defaultCommandsForDevice: returns immutable ones).
-    NSMutableArray *newCommands = [self mutableCommandTreeCopy:defaultTree];
-    if (newCommands == nil)
-        return;
-
-    if (![self saveCommands:newCommands forKey:prefsKey]) return;
+    if (![self saveCommands:defaultTree forKey:prefsKey]) return;
 
     [self reloadDeviceOutlines];
     [self expandDeviceOutlines];
