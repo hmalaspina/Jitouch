@@ -1931,16 +1931,16 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
     } else if (sender == sdClickSpeed) {
         clickSpeed = 0.5f - [sender floatValue];
-        [Settings setKey:@"ClickSpeed" with:@(clickSpeed)];
+        [Settings setKey:@"ClickSpeed" with:@((float)clickSpeed)];
     } else if (sender == sdSensitivity) {
         stvt = [sender floatValue];
-        [Settings setKey:@"Sensitivity" with:@(stvt)];
+        [Settings setKey:@"Sensitivity" with:@((float)stvt)];
     } else if (sender == swCharRegTP) {
         enCharRegTP = ([sender state] == NSControlStateValueOn) ? 1 : 0;
         [Settings setKey:@"enCharRegTP" withInt:enCharRegTP];
     } else if (sender == sdFingerSpacing) {
         charRegIndexRingDistance = [sender floatValue];
-        [Settings setKey:@"charRegIndexRingDistance" with:@(charRegIndexRingDistance)];
+        [Settings setKey:@"charRegIndexRingDistance" with:@((float)charRegIndexRingDistance)];
     } else if (sender == loggingMode) {
         logLevel = (int)[[sender selectedItem] tag];
         [Settings setKey:@"LogLevel" withInt:logLevel];

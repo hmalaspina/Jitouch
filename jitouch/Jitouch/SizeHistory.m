@@ -24,30 +24,27 @@
 
 @implementation SizeHistoryKey
 
-- (id)initWithKey:(CFTypeRef)a {
-    if (self = [super init]) {
-        [self setWindowRef:a];
-    }
+- (id)initWithKey:(CFTypeRef)window {
+    if ((self = [super init]))
+        windowRef = CFRetain(window);
     return self;
 }
-- (void)setWindowRef:(CFTypeRef) a {
-    windowRef = a;
-    CFRetain(windowRef);
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [self retain]; // immutable key
 }
-- (id) copyWithZone:(NSZone *)zone {
-    SizeHistoryKey* copy = [[self class] alloc];
-    [copy setWindowRef:windowRef];
-    return copy;
-}
-- (void) dealloc {
+
+- (void)dealloc {
     CFRelease(windowRef);
     [super dealloc];
 }
-- (BOOL) isEqual:(id)other {
-    return CFEqual(windowRef, other);
+
+- (BOOL)isEqual:(id)other {
+    return other == self || ([other isKindOfClass:[SizeHistoryKey class]] &&
+                             CFEqual(windowRef, ((SizeHistoryKey *)other)->windowRef));
 }
 
-- (NSUInteger) hash {
-    return CFHash(windowRef);;
+- (NSUInteger)hash {
+    return CFHash(windowRef);
 }
 @end

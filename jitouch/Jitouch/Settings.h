@@ -15,15 +15,12 @@
 #define appID CFSTR(JITOUCH_PREFERENCES_DOMAIN)
 
 extern NSMutableDictionary *settings;
-extern NSMutableDictionary *trackpadMap;
-extern NSMutableDictionary *magicMouseMap;
-extern NSMutableDictionary *recognitionMap;
 
 //General
-extern float clickSpeed;
-extern float stvt;
-extern int enAll;
-extern int logLevel;
+extern _Atomic(float) clickSpeed;
+extern _Atomic(float) stvt;
+extern _Atomic(int) enAll;
+extern _Atomic(int) logLevel;
 typedef enum log_level_t : int {
     LOG_LEVEL_ERROR = -1,
     LOG_LEVEL_DEFAULT = 0,
@@ -33,19 +30,19 @@ typedef enum log_level_t : int {
 } log_level_t;
 
 //Trackpad
-extern int enTPAll;
-extern int enHanded;
+extern _Atomic(int) enTPAll;
+extern _Atomic(int) enHanded;
 
 //Magic Mouse
-extern int enMMAll;
-extern int enMMHanded;
+extern _Atomic(int) enMMAll;
+extern _Atomic(int) enMMHanded;
 
 //Character Recognition
-extern int enCharRegTP;
-extern int enCharRegMM;
-extern float charRegIndexRingDistance;
-extern int charRegMouseButton;
-extern int enOneDrawing, enTwoDrawing;
+extern _Atomic(int) enCharRegTP;
+extern _Atomic(int) enCharRegMM;
+extern _Atomic(float) charRegIndexRingDistance;
+extern _Atomic(int) charRegMouseButton;
+extern _Atomic(int) enOneDrawing, enTwoDrawing;
 
 extern NSMutableArray *trackpadCommands;
 extern NSMutableArray *magicMouseCommands;
@@ -58,6 +55,9 @@ extern BOOL isPrefPane;
 
 @interface Settings : NSObject
 
+// Callback threads may keep the returned mapping for their autorelease pool.
++ (NSDictionary *)mappingForDevice:(int)device application:(NSString *)app
+                          gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned;
 + (void)loadSettings;
 
 + (void)noteSettingsUpdated2;

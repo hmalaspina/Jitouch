@@ -9,6 +9,7 @@
 #import "Gesture.h"
 #import <math.h>
 #import <unistd.h>
+#import <os/lock.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
@@ -137,33 +138,33 @@ static AXUIElementRef systemWideElement = NULL;
 static CFMachPortRef eventTap;
 static BOOL recreatingEventTap;
 
-static int quickTabSwitching;
+static _Atomic(int) quickTabSwitching;
 
-static int middleClickFlag, magicMouseThreeFingerFlag;
-static int trackpadNFingers, trackpadClicked;
-static int autoScrollFlag;
-static int moveResizeFlag, shouldExitMoveResize;
+static _Atomic(int) middleClickFlag, magicMouseThreeFingerFlag;
+static _Atomic(int) trackpadNFingers, trackpadClicked;
+static _Atomic(int) autoScrollFlag;
+static _Atomic(int) moveResizeFlag, shouldExitMoveResize;
 
 // distance between two fingers to suppress left click in next/prev tab gesture
-static float twoFingersDistance = 100.0f;
-static BOOL trackpadHasTwoFingers;
-static NSDate *lastTwoFingerDate;
-static NSDate *lastThreeFingerDate;
+static _Atomic(float) twoFingersDistance = 100.0f;
+static _Atomic(BOOL) trackpadHasTwoFingers;
+static _Atomic(double) lastTwoFingerTime;
+static _Atomic(double) lastThreeFingerTime;
 
 // suppress four-finger tap if pinky-to-index or index-to-pinky gestures were triggered
 static BOOL trackpadTab4Triggered = FALSE;
 static int trackpadTab4Step[2] = {0, 0};
 static BOOL fourFingerTapTriggered = FALSE;
 
-static int trigger = 0;
+static _Atomic(int) trigger = 0;
 
-static int disableHorizontalScroll;
+static _Atomic(int) disableHorizontalScroll;
 
 static GestureWindow *gestureWindow;
 
 static Gesture *me;
 
-static int simulating, simulatingByDevice;
+static _Atomic(int) simulating, simulatingByDevice;
 
 static NSMutableDictionary *sizeHistoryDict;
 
@@ -180,7 +181,9 @@ typedef struct {
     int step;
     float score;
 } Character;
-static Character chars[100];
+// Mouse recognition runs on the event tap, trackpad recognition on the
+// multitouch callback. They share templates but update independent scores.
+static Character chars[100], mouseChars[100];
 static int nChars;
 
 static float normPdf[201];
@@ -190,8 +193,8 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
 static int mouseRecognizer(float x, float y, int step);
 static void initChars(void);
 static void initNormPdf(void);
-static int isTrackpadRecognizing, isMouseRecognizing;
-static int cancelRecognition;
+static _Atomic(int) isTrackpadRecognizing, isMouseRecognizing;
+static _Atomic(int) cancelRecognition;
 static int freePass;
 /* Character Recognizer End */
 
@@ -232,12 +235,16 @@ static bool familyIsMagicTrackpad(int familyID) {
     return FALSE;
 }
 
+static double inputTime(void) {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9;
+}
+
 static void turnOffTrackpad() {
     trackpadNFingers = 0;
     trackpadClicked = 0;
     trackpadHasTwoFingers = NO;
-    lastTwoFingerDate = nil;
-    lastThreeFingerDate = nil;
+    lastTwoFingerTime = 0;
+    lastThreeFingerTime = 0;
     autoScrollFlag = 0;
     moveResizeFlag = shouldExitMoveResize = 0;
 }
@@ -301,10 +308,12 @@ static void getMousePosition(CGFloat *x, CGFloat *y) {
     *y = ourLoc.y;
 }
 
-static CFTypeRef getForemostApp() {
-    CFTypeRef focusedAppRef;
-    if (systemWideElement && AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, &focusedAppRef) != kAXErrorSuccess) {
+static CFTypeRef getForemostApp(void) CF_RETURNS_RETAINED;
+static CFTypeRef getForemostApp(void) {
+    CFTypeRef focusedAppRef = NULL;
+    if (!systemWideElement || AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, &focusedAppRef) != kAXErrorSuccess || !focusedAppRef) {
         NSRunningApplication *frontmostApplication = [[NSWorkspace sharedWorkspace] frontmostApplication];
+        if (!frontmostApplication) return NULL;
         focusedAppRef = AXUIElementCreateApplication([frontmostApplication processIdentifier]);
         if (focusedAppRef == NULL) {
             return NULL;
@@ -320,6 +329,7 @@ static CFTypeRef getForemostApp() {
             [(NSString*)titleRef isEqualToString:@"Control Center"]
         ) {
             CFRelease(titleRef);
+            CFRelease(focusedAppRef);
             return NULL;
         }
         CFRelease(titleRef);
@@ -333,26 +343,29 @@ static CFTypeRef getForemostApp() {
     return NULL;
 }
 
-static void getWindowPos(CFTypeRef winRef, CGFloat *x, CGFloat *y) {
-    CFTypeRef positionRef;
-    if (winRef && AXUIElementCopyAttributeValue(winRef, kAXPositionAttribute, &positionRef) == kAXErrorSuccess) {
-        CGPoint pos;
-        AXValueGetValue((AXValueRef)positionRef, kAXValueCGPointType, &pos);
-        *x = pos.x;
-        *y = pos.y;
-        CFRelease(positionRef);
-    }
+static BOOL readWindowValue(CFTypeRef window, CFStringRef attribute, AXValueType type, void *out) {
+    CFTypeRef value = NULL;
+    if (!window || AXUIElementCopyAttributeValue(window, attribute, &value) != kAXErrorSuccess || !value)
+        return NO;
+    BOOL valid = CFGetTypeID(value) == AXValueGetTypeID() && AXValueGetValue(value, type, out);
+    CFRelease(value);
+    return valid;
 }
 
-static void getWindowSize(CFTypeRef winRef, CGFloat *w, CGFloat *h) {
-    CFTypeRef sizeRef;
-    if (winRef && AXUIElementCopyAttributeValue(winRef, kAXSizeAttribute, &sizeRef) == kAXErrorSuccess) {
-        CGSize size;
-        AXValueGetValue((AXValueRef)sizeRef, kAXValueCGSizeType, &size);
-        *w = size.width;
-        *h = size.height;
-        CFRelease(sizeRef);
-    }
+static BOOL getWindowPos(CFTypeRef window, CGFloat *x, CGFloat *y) {
+    CGPoint point;
+    if (!readWindowValue(window, kAXPositionAttribute, kAXValueCGPointType, &point)) return NO;
+    *x = point.x;
+    *y = point.y;
+    return YES;
+}
+
+static BOOL getWindowSize(CFTypeRef window, CGFloat *w, CGFloat *h) {
+    CGSize size;
+    if (!readWindowValue(window, kAXSizeAttribute, kAXValueCGSizeType, &size)) return NO;
+    *w = size.width;
+    *h = size.height;
+    return YES;
 }
 
 static void setWindowPos(CFTypeRef window, CGFloat x, CGFloat y) {
@@ -374,24 +387,20 @@ static int setWindowSize(CFTypeRef window, CGFloat w, CGFloat h) {
     // Leaf guard for AXSize: covers maximizeWindow and the Resize path
     // (setWindowSize2). Returns 0 (failure) so callers abort the move/resize
     // mode cleanly instead of looping on a no-op.
-    if (isOwnProcessElement(window)) return 0;
+    if (!window || isOwnProcessElement(window)) return 0;
     CGSize t2 = CGSizeMake(w, h);
     CFTypeRef newSizeRef = AXValueCreate(kAXValueCGSizeType, (void *)&t2);
-    if (newSizeRef) {
-        if (window && AXUIElementSetAttributeValue(window, kAXSizeAttribute, newSizeRef) != kAXErrorSuccess) {
-            CFRelease(newSizeRef);
-            return 0;
-        }
-        CFRelease(newSizeRef);
-    }
-    return 1;
+    if (!newSizeRef) return 0;
+    AXError result = AXUIElementSetAttributeValue(window, kAXSizeAttribute, newSizeRef);
+    CFRelease(newSizeRef);
+    return result == kAXErrorSuccess;
 }
 static void setWindowPos2(CFTypeRef window, CGFloat x, CGFloat y, CGFloat baseX, CGFloat baseY, CGFloat appX, CGFloat appY) {
     setWindowPos(window, appX+x-baseX, appY+y-baseY);
 }
 static int setWindowSize2(CFTypeRef window, CGFloat x, CGFloat y, CGFloat baseX, CGFloat baseY) {
     CGFloat appW, appH;
-    getWindowSize(window, &appW, &appH);
+    if (!getWindowSize(window, &appW, &appH)) return 0;
     return setWindowSize(window, appW+x-baseX, appH+y-baseY);
 }
 static void maximizeForemostWindow() {
@@ -438,6 +447,7 @@ static void maximizeWindow(CFTypeRef window, int pos) {
     if (isOwnProcessElement(window)) return;
 
     NSArray *screens = [NSScreen screens];
+    if (!screens.count) return;
     CGEventRef ourEvent = CGEventCreate(NULL);
     CGPoint location = CGEventGetUnflippedLocation(ourEvent);
     CFRelease(ourEvent);
@@ -459,8 +469,7 @@ static void maximizeWindow(CFTypeRef window, int pos) {
     NSSize size = scr.size;
 
     CGFloat appW, appH, appX, appY;
-    getWindowSize(window, &appW, &appH);
-    getWindowPos(window, &appX, &appY);
+    if (!getWindowSize(window, &appW, &appH) || !getWindowPos(window, &appX, &appY)) return;
     SizeHistoryKey *key = [[SizeHistoryKey alloc] initWithKey:window];
     SizeHistory *sh = [sizeHistoryDict objectForKey:key];
     if (pos == 0) {
@@ -483,8 +492,10 @@ static void maximizeWindow(CFTypeRef window, int pos) {
             setWindowSize(window, size.width / 2, size.height);
          }
         CGFloat appW2, appH2, appX2, appY2;
-        getWindowSize(window, &appW2, &appH2);
-        getWindowPos(window, &appX2, &appY2);
+        if (!getWindowSize(window, &appW2, &appH2) || !getWindowPos(window, &appX2, &appY2)) {
+            [key release];
+            return;
+        }
 
         if (!sh || sh.curRect.size.width != appW || sh.curRect.size.height != appH || sh.curRect.origin.x != appX || sh.curRect.origin.y != appY) {
             SizeHistory *newSH = [[SizeHistory alloc] initWithCurRect:NSMakeRect(appX2, appY2, appW2, appH2) SaveRect:NSMakeRect(appX, appY, appW, appH)];
@@ -503,20 +514,21 @@ static NSString* nameOfAxui(CFTypeRef ref) {
     pid_t theTgtAppPID = 0;
     ProcessSerialNumber theTgtAppPSN = {0, 0};
     CFStringRef processName = NULL;
-    if (AXUIElementGetPid(ref, &theTgtAppPID) == kAXErrorSuccess &&
+    if (ref && AXUIElementGetPid(ref, &theTgtAppPID) == kAXErrorSuccess &&
         GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr) {
         CopyProcessName(&theTgtAppPSN, &processName);
     }
     return (NSString *)processName;
 }
 
+static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) CF_RETURNS_RETAINED;
 static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
-    AXUIElementRef focusedElement;
-    CFTypeRef windowRef, tmp;
+    AXUIElementRef focusedElement = NULL;
+    CFTypeRef windowRef = NULL, tmp = NULL;
     pid_t theTgtAppPID = 0;
     ProcessSerialNumber theTgtAppPSN = {0, 0};
 
-    if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess) {
+    if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess && focusedElement) {
         // macOS 27 port: never act on OUR OWN windows from this background
         // thread. The in-app prefs window (Phase A) or the gesture HUD can sit
         // under the mouse; an AX raise targeting our own process is processed
@@ -536,7 +548,7 @@ static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
                 GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr &&
                 SetFrontProcess(&theTgtAppPSN) == noErr) {
                 CFRelease(focusedElement);
-                AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, &tmp);
+                if (AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, &tmp) != kAXErrorSuccess) return NULL;
                 if (tmp && AXUIElementCopyAttributeValue(tmp, kAXFocusedWindowAttribute, &windowRef) == kAXErrorSuccess) {
                     CFRelease(tmp);
                     return windowRef;
@@ -563,7 +575,7 @@ static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
     return nil;
 }
 
-static CGFloat findTabGroup_lx;
+static _Atomic(CGFloat) findTabGroup_lx;
 static void findTabGroup2(CFTypeRef windowRef, float cx, float cy) {
     CFTypeRef tmp, tmp2;
     float tabY = 0.0;
@@ -585,8 +597,7 @@ static void findTabGroup2(CFTypeRef windowRef, float cx, float cy) {
                         CFTypeRef theMenu = (CFStringRef)CFArrayGetValueAtIndex(tmp2, i);
 
                         CGFloat x, y, w, h;
-                        getWindowPos(theMenu, &x, &y);
-                        getWindowSize(theMenu, &w, &h);
+                        if (!getWindowPos(theMenu, &x, &y) || !getWindowSize(theMenu, &w, &h)) continue;
                         tabY = y;
                         if (cx >= x && cx < x+w) {
                             if (fabs(findTabGroup_lx - x) > 10) {
@@ -603,26 +614,28 @@ static void findTabGroup2(CFTypeRef windowRef, float cx, float cy) {
         }
         CFRelease(tmp);
     }
-    NSRect scr = [[NSScreen mainScreen] frame];
-    [cursorWindow setFrameOrigin:NSMakePoint(cx - 31, scr.size.height - tabY - 20)];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSRect scr = [[NSScreen mainScreen] frame];
+        [cursorWindow setFrameOrigin:NSMakePoint(cx - 31, scr.size.height - tabY - 20)];
+    });
 }
 
 static int selectSafariTab() {
     CGFloat x, y;
     int ret = 0;
     getMousePosition(&x, &y);
-    AXUIElementRef focusedElement;
+    AXUIElementRef focusedElement = NULL;
     CFTypeRef windowRef = NULL;
     pid_t theTgtAppPID = 0;
     ProcessSerialNumber theTgtAppPSN = {0, 0};
 
-    if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess) {
+    if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess && focusedElement) {
         if (AXUIElementGetPid(focusedElement, &theTgtAppPID) == kAXErrorSuccess &&
             GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr) {
 
             CFStringRef processName = NULL;
             CopyProcessName(&theTgtAppPSN, &processName);
-            if (CFStringCompare(processName, CFSTR("Safari"), 0) == kCFCompareEqualTo) {
+            if (processName && CFStringCompare(processName, CFSTR("Safari"), 0) == kCFCompareEqualTo) {
 
                 if (focusedElement && AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef) != kAXErrorSuccess)
                     windowRef = focusedElement;
@@ -669,24 +682,12 @@ static BOOL isMouseOnEmptySpace() {
 }
 
 static NSString* commandForGesture(NSString *gesture, int device) {
-    NSString *ret = nil;
     CFTypeRef axui = axuiUnderMouse();
     NSString *application = nameOfAxui(axui);
 
-    NSDictionary *commandDict;
-    if (device == TRACKPAD) {
-        commandDict = [[trackpadMap objectForKey:application] objectForKey:gesture];
-        if (!commandDict)
-            commandDict = [[trackpadMap objectForKey:@"All Applications"] objectForKey:gesture];
-    } else {
-        commandDict = [[magicMouseMap objectForKey:application] objectForKey:gesture];
-        if (!commandDict)
-            commandDict = [[magicMouseMap objectForKey:@"All Applications"] objectForKey:gesture];
-    }
-
-    if (commandDict && [[commandDict objectForKey:@"Enable"] boolValue]) {
-        ret = [commandDict objectForKey:@"Command"];
-    }
+    NSDictionary *entry = [Settings mappingForDevice:device application:application
+                                            gesture:gesture includeUnassigned:NO];
+    NSString *ret = entry[@"Command"];
 
     CFSafeRelease((CFStringRef)application);
     CFSafeRelease(axui);
@@ -696,8 +697,15 @@ static NSString* commandForGesture(NSString *gesture, int device) {
 
 
 static void dispatchCommand(NSString *gesture, int device) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        if (!enAll) return;
+    // Window history and multi-event keyboard commands must be ordered.
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.jitouch.commands",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    });
+    dispatch_async(queue, ^{
+        if (!enAll || (device == TRACKPAD && !enTPAll) || (device == MAGICMOUSE && !enMMAll)) return;
         NSDate *start = [NSDate date];
         doCommand(gesture, device);
         NSTimeInterval timeInterval = -[start timeIntervalSinceNow];
@@ -715,29 +723,9 @@ static void doCommand(NSString *gesture, int device) {
     }
     NSString *application = nameOfAxui(axui);
 
-    NSDictionary *commandDict = nil;
-
-    if (device == TRACKPAD) {
-        commandDict = [[trackpadMap objectForKey:application] objectForKey:gesture];
-        if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue])
-            commandDict = [[trackpadMap objectForKey:application] objectForKey:@"All Unassigned Gestures"];
-        if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue])
-            commandDict = [[trackpadMap objectForKey:@"All Applications"] objectForKey:gesture];
-    } else if (device == MAGICMOUSE) {
-        commandDict = [[magicMouseMap objectForKey:application] objectForKey:gesture];
-        if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue])
-            commandDict = [[magicMouseMap objectForKey:application] objectForKey:@"All Unassigned Gestures"];
-        if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue])
-            commandDict = [[magicMouseMap objectForKey:@"All Applications"] objectForKey:gesture];
-    } else if (device == CHARRECOGNITION) {
-        commandDict = [[recognitionMap objectForKey:application] objectForKey:gesture];
-        if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue])
-            commandDict = [[recognitionMap objectForKey:application] objectForKey:@"All Unassigned Gestures"];
-        if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue])
-            commandDict = [[recognitionMap objectForKey:@"All Applications"] objectForKey:gesture];
-    }
-
-    if (commandDict && [[commandDict objectForKey:@"Enable"] boolValue]) {
+    NSDictionary *commandDict = [Settings mappingForDevice:device application:application
+                                                   gesture:gesture includeUnassigned:YES];
+    if (commandDict) {
         CGFloat x, y;
         getMousePosition(&x, &y);
         if ([[commandDict objectForKey:@"IsAction"] boolValue]) {
@@ -801,12 +789,12 @@ static void doCommand(NSString *gesture, int device) {
                     [keyUtil simulateKey:@"Q" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
                     CFSafeRelease(tmpRef);
                 } else {
-                    @autoreleasepool {
-                    NSDictionary *errorInfo;
-                    NSAppleScript *appleScript = [[NSAppleScript alloc] initWithSource:@"tell application \"Finder\" to close every window"];
-                    [appleScript executeAndReturnError:&errorInfo];
-                    [appleScript release];
-                    }
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        NSDictionary *errorInfo;
+                        NSAppleScript *appleScript = [[NSAppleScript alloc] initWithSource:@"tell application \"Finder\" to close every window"];
+                        [appleScript executeAndReturnError:&errorInfo];
+                        [appleScript release];
+                    });
                 }
             } else if ([command isEqualToString:@"Hide"]) {
                 CFTypeRef tmpRef = nil;
@@ -994,14 +982,15 @@ static void doCommand(NSString *gesture, int device) {
                                [[NSWorkspace sharedWorkspace] openFile:openFilePath];
                            }
                     } else {
-                        NSAlert *alert = [[NSAlert alloc] init];
-                        [alert setMessageText:[NSString stringWithFormat:@"Can't open the file \"%@\"", openFilePath]];
-                        //[alert setInformativeText:@""];
-                        [alert setAlertStyle:NSWarningAlertStyle];
-                        [NSApp activateIgnoringOtherApps:YES];
-                        //[alert runModal];
-                        [alert beginSheetModalForWindow:[(JitouchAppDelegate*)[NSApp delegate] window] completionHandler:nil]; //use non-modal
-                        [alert release];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+                            alert.messageText = [NSString stringWithFormat:@"Can't open the file \"%@\"", openFilePath];
+                            NSWindow *window = NSApp.mainWindow;
+                            if (window && !window.attachedSheet)
+                                [alert beginSheetModalForWindow:window completionHandler:nil];
+                            else
+                                [alert runModal];
+                        });
                     }
                     }
                 } else if ([commandDict objectForKey:@"OpenURL"]) {
@@ -1279,13 +1268,17 @@ static int gestureTrackpadMoveResize(const Finger *data, int nFingers, double ti
                 if (cWindow == nil)
                     cWindow = activateWindowAtPosition(baseX, baseY);
 
-                if (cWindow == NULL) {
+                if (!getWindowPos(cWindow, &appX, &appY)) {
+                    CFSafeRelease(cWindow);
+                    cWindow = NULL;
                     type = 0;
+                    return 0;
                 } else {
-                    getWindowPos(cWindow, &appX, &appY);
 
-                    cursorImageType = type - 1;
+                    int imageType = type - 1;
                     dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!enAll || !enTPAll) return;
+                        cursorImageType = imageType;
                         @autoreleasepool {
                             [cursorWindow display];
                             [[cursorWindow contentView] setNeedsDisplay:YES];
@@ -1375,7 +1368,7 @@ static int gestureTrackpadMoveResize(const Finger *data, int nFingers, double ti
             } else if (nFingers == 0)
                 sttime = -1;
         } else if (step2 == 2) {
-            if (nFingers >= 3 ||
+            if (nFingers != 2 ||
                timestamp - sttime > clickSpeed ||
                lenSqr(fing2[0][0], fing2[0][1], data[0].px, data[0].py) > 0.001 ||
                lenSqr(fing2[1][0], fing2[1][1], data[1].px, data[1].py) > 0.001
@@ -2068,7 +2061,19 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
 }
 
 
+static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame);
 static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
+    // Multiple devices of one family share the recognizer state machines.
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    @autoreleasepool {
+        os_unfair_lock_lock(&lock);
+        int result = trackpadCallbackImpl(device, data, nFingers, timestamp, frame);
+        os_unfair_lock_unlock(&lock);
+        return result;
+    }
+}
+
+static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
     if (DEBUG && logLevel >= LOG_LEVEL_TRACE) NSLog(@"TrackpadCallback %p", device);
     if (!enAll || !enTPAll) return 0;
     trackpadNFingers = nFingers;
@@ -2076,14 +2081,14 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
         twoFingersDistance = lenSqrF(data, 0, 1);
     } else if (nFingers > 2) {
         twoFingersDistance = 100;
-        lastThreeFingerDate = [NSDate date];
-        lastTwoFingerDate = [NSDate dateWithTimeIntervalSinceNow:-10];
+        lastThreeFingerTime = inputTime();
+        lastTwoFingerTime = 0;
     } else {
         twoFingersDistance = 100;
     }
-    if (twoFingersDistance < 0.3f && (!lastThreeFingerDate || fabs([lastThreeFingerDate timeIntervalSinceNow]) > 0.05)) {
+    if (twoFingersDistance < 0.3f && inputTime() - lastThreeFingerTime > 0.05) {
         trackpadHasTwoFingers = TRUE;
-        lastTwoFingerDate = [NSDate date];
+        lastTwoFingerTime = inputTime();
     } else {
         trackpadHasTwoFingers = FALSE;
     }
@@ -2489,13 +2494,16 @@ static int gestureMagicMouseV(const Finger *data, int nFingers) {
         if (cWindow == nil)
             cWindow = activateWindowAtPosition(baseX, baseY);
 
-        if (cWindow == nil) {
+        if (!getWindowPos(cWindow, &appX, &appY)) {
+            CFSafeRelease(cWindow);
+            cWindow = NULL;
             type = 0;
         } else {
-            getWindowPos(cWindow, &appX, &appY);
 
-            cursorImageType = type - 1;
+            int imageType = type - 1;
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (!enAll || !enMMAll) return;
+                cursorImageType = imageType;
                 @autoreleasepool {
                     [cursorWindow display];
                     [[cursorWindow contentView] setNeedsDisplay:YES];
@@ -2651,12 +2659,13 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
                 if ([commandForGesture(@"Thumb", MAGICMOUSE) isEqualToString:@"Quick Tab Switching"]) {
                     findTabGroup_lx = -99999;
                     if (selectSafariTab()) { // mouse is on Safari
-                        cursorImageType = 2;
-                        @autoreleasepool {
-                        [cursorWindow display];
-                        [cursorWindow setLevel:NSScreenSaverWindowLevel];
-                        [cursorWindow makeKeyAndOrderFront:nil];
-                        }
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (!enAll || !enMMAll) return;
+                            cursorImageType = 2;
+                            [cursorWindow display];
+                            [cursorWindow setLevel:NSScreenSaverWindowLevel];
+                            [cursorWindow makeKeyAndOrderFront:nil];
+                        });
                         type = 1;
                         quickTabSwitching = 1;
                     }
@@ -2679,9 +2688,7 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
             }
             ret = tb + 1;
         } else if (type == 1) {
-            @autoreleasepool {
-            [cursorWindow orderOut:nil];
-            }
+            dispatch_async(dispatch_get_main_queue(), ^{ [cursorWindow orderOut:nil]; });
             type = 0;
             quickTabSwitching = 0;
 
@@ -2697,9 +2704,7 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
             }
         }
     } else if (type == 1) {
-        @autoreleasepool {
-        [cursorWindow orderOut:nil];
-        }
+        dispatch_async(dispatch_get_main_queue(), ^{ [cursorWindow orderOut:nil]; });
         type = 0;
         quickTabSwitching = 0;
 
@@ -2792,7 +2797,19 @@ static int gestureMagicMouseOneFixOneTap(const Finger *data, int nFingers, doubl
 }
 
 
+static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame);
 static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
+    // Multiple devices of one family share the recognizer state machines.
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    @autoreleasepool {
+        os_unfair_lock_lock(&lock);
+        int result = magicMouseCallbackImpl(device, data, nFingers, timestamp, frame);
+        os_unfair_lock_unlock(&lock);
+        return result;
+    }
+}
+
+static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
     int ignore = 0;
 
     if (!enAll || !enMMAll) return 0;
@@ -2999,16 +3016,16 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         return event;
 
     if (enTPAll && type == kCGEventLeftMouseDown) {
-        double timeInterval = lastTwoFingerDate ? fabs([lastTwoFingerDate timeIntervalSinceNow]) : INFINITY;
+        double timeInterval = inputTime() - lastTwoFingerTime;
         bool suppress = trackpadHasTwoFingers || timeInterval < 0.05;
         if (suppress) {
             if (logLevel >= LOG_LEVEL_DEBUG)
-                dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{NSLog(@"Suppressed MouseDown with %d fingers d=%f t=%f", trackpadNFingers, twoFingersDistance, timeInterval);});
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{NSLog(@"Suppressed MouseDown with %d fingers d=%f t=%f", trackpadNFingers, (double)twoFingersDistance, timeInterval);});
             return NULL;
         } else if (logLevel >= LOG_LEVEL_DEBUG)
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{NSLog(@"Did not suppress MouseDown with %d fingers d=%f t=%f", trackpadNFingers, twoFingersDistance, timeInterval);});
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{NSLog(@"Did not suppress MouseDown with %d fingers d=%f t=%f", trackpadNFingers, (double)twoFingersDistance, timeInterval);});
     } else if (logLevel >= LOG_LEVEL_DEBUG && type == kCGEventLeftMouseUp) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{NSLog(@"Did not suppress MouseUp with %d fingers d=%f", trackpadNFingers, twoFingersDistance);});
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{NSLog(@"Did not suppress MouseUp with %d fingers d=%f", trackpadNFingers, (double)twoFingersDistance);});
     }
 
     if (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown) {
@@ -3126,7 +3143,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         CGEventTapEnable(eventTap, true);
         return NULL;
     } else if (type == kCGEventTapDisabledByTimeout) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             if (recreatingEventTap) return;
             recreatingEventTap = TRUE;
             NSLog(@"Received kCGEventTapDisabledByTimeout; attempting to recreate CGEventTap. Allow Jitouch in System Preferences -> Privacy -> Accessibility.");
@@ -3146,16 +3163,16 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
 
 
 
-    if (enCharRegMM && (charRegMouseButton == 0 || charRegMouseButton == 1)) {
+    const int button = charRegMouseButton;
+    if (enCharRegMM && (button == 0 || button == 1)) {
         CGEventType nType = CGEventGetType(event);
 
-
         CGEventType mouseDown, mouseUp, mouseDrag;
-        if (charRegMouseButton == 0) {
+        if (button == 0) {
             mouseDown = kCGEventOtherMouseDown;
             mouseUp = kCGEventOtherMouseUp;
             mouseDrag = kCGEventOtherMouseDragged;
-        } else if (charRegMouseButton == 1) {
+        } else {
             mouseDown = kCGEventRightMouseDown;
             mouseUp = kCGEventRightMouseUp;
             mouseDrag = kCGEventRightMouseDragged;
@@ -3188,7 +3205,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
                     CGPoint location = CGEventGetLocation(ourEvent);
                     CFRelease(ourEvent);
 
-                    if (charRegMouseButton == 0) { // Middle
+                    if (button == 0) { // Middle
                         eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseDown, location, kCGMouseButtonCenter);
                         CGEventSetIntegerValueField(eventRef, kCGMouseEventButtonNumber, 2);
                         CGEventPost(kCGSessionEventTap, eventRef);
@@ -3197,7 +3214,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
                         eventRef = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, location, kCGMouseButtonCenter);
                         CGEventPost(kCGSessionEventTap, eventRef);
                         CFRelease(eventRef);
-                    } else if (charRegMouseButton == 1) {
+                    } else {
                         eventRef = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, location, kCGMouseButtonRight);
                         CGEventPost(kCGSessionEventTap, eventRef);
                         CFRelease(eventRef);
@@ -3274,13 +3291,16 @@ CFMutableArrayRef deviceList;
         me = self;
 
         systemWideElement = AXUIElementCreateSystemWide();
+        gestureWindow = [[GestureWindow alloc] init];
+        sizeHistoryDict = [[NSMutableDictionary alloc] init];
+        keyUtil = [[KeyUtility alloc] init];
 
-        lastTwoFingerDate = [NSDate date];
-        lastThreeFingerDate = [NSDate date];
+        lastTwoFingerTime = lastThreeFingerTime = 0;
 
         // Character Recognizer
         initNormPdf();
         initChars();
+        memcpy(mouseChars, chars, sizeof(chars));
 
         {
             deviceList = MTDeviceCreateList();
@@ -3348,10 +3368,7 @@ CFMutableArrayRef deviceList;
             [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
         }
 
-        gestureWindow = [[GestureWindow alloc] init];
-        sizeHistoryDict = [[NSMutableDictionary alloc] init];
 
-        keyUtil = [[KeyUtility alloc] init];
     }
     return self;
 }
@@ -3847,7 +3864,7 @@ static void initChars() {
      */
 }
 
-static void advanceStep(float deg) {
+static void advanceStep(Character *chars, float deg) {
     float highestScore = -1e5;
     for (int i = 0; i < nChars; i++) {
         if (chars[i].ds[chars[i].step].span > 0) {
@@ -3886,7 +3903,7 @@ static void advanceStep(float deg) {
     }
 }
 
-static const char *finalizeStep(float x1, float y1, float x2, float y2, float top, float bottom, float left, float right) {
+static const char *finalizeStep(Character *chars, float x1, float y1, float x2, float y2, float top, float bottom, float left, float right) {
     int out = -1;
     if (top == bottom)
         top = bottom + 1e-8;
@@ -3955,7 +3972,7 @@ static const char *finalizeStep(float x1, float y1, float x2, float y2, float to
     return chars[out].ch;
 }
 
-static void clearStep() {
+static void clearStep(Character *chars) {
     for (int i = 0; i < nChars; i++) {
         chars[i].step = 0;
         chars[i].score = 0;
@@ -3967,7 +3984,7 @@ static const float hintWaitTime = 0.3f;
 static const char *emptyString = "";
 
 - (void)showHintTimer:(NSTimer *)aTimer {
-    [gestureWindow setHintText: finalizeStep(hint_firstPos[0], hint_firstPos[1], hint_x, hint_y, hint_top, hint_bottom, hint_left, hint_right)];
+    [gestureWindow setHintText: finalizeStep(mouseChars, hint_firstPos[0], hint_firstPos[1], hint_x, hint_y, hint_top, hint_bottom, hint_left, hint_right)];
 }
 
 static int mouseRecognizer(float x, float y, int step) {
@@ -3987,7 +4004,7 @@ static int mouseRecognizer(float x, float y, int step) {
             lpos[1] = y;
             firstPos[0] = lpos[0];
             firstPos[1] = lpos[1];
-            clearStep();
+            clearStep(mouseChars);
             top = -10000;
             bottom = 10000;
             left = 10000;
@@ -4013,7 +4030,7 @@ static int mouseRecognizer(float x, float y, int step) {
         if (lenSqr(lpos[0], lpos[1], x, y) > dst) {
             @autoreleasepool {
                 float deg = atan2(y - lpos[1], x - lpos[0]);
-                advanceStep(deg);
+                advanceStep(mouseChars, deg);
                 lpos[0] = x;
                 lpos[1] = y;
 
@@ -4023,6 +4040,7 @@ static int mouseRecognizer(float x, float y, int step) {
                     distCounter++;
                     if (distCounter >= 3) {
                         dispatch_async(dispatch_get_main_queue(), ^{
+                            if (!enAll || !enCharRegMM) return;
                             [gestureWindow display];
                             [gestureWindow setLevel:NSScreenSaverWindowLevel];
                             [gestureWindow makeKeyAndOrderFront:nil];
@@ -4064,7 +4082,7 @@ static int mouseRecognizer(float x, float y, int step) {
             });
         };
         if (!cancelRecognition) {
-            NSString *commandString = [[NSString alloc] initWithUTF8String:finalizeStep(firstPos[0], firstPos[1], x, y, top, bottom, left, right)];
+            NSString *commandString = [[NSString alloc] initWithUTF8String:finalizeStep(mouseChars, firstPos[0], firstPos[1], x, y, top, bottom, left, right)];
             dispatchCommand(commandString, CHARRECOGNITION);
             [commandString release];
         }
@@ -4135,16 +4153,18 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                     firstPos[0] = lpos[0];
                     firstPos[1] = lpos[1];
 
-                    clearStep();
+                    clearStep(chars);
                     top = 0;
                     bottom = 1;
                     left = 1;
                     right = 0;
 
+                    float drawX = data[0].px, drawY = data[0].py;
                     dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!enAll || !enCharRegTP) return;
                         [gestureWindow setHintText: emptyString];
                         [gestureWindow setUpWindowForTrackpad];
-                        [gestureWindow addPointX:data[0].px Y:data[0].py];
+                        [gestureWindow addPointX:drawX Y:drawY];
                         [gestureWindow display];
                         [gestureWindow setLevel:NSScreenSaverWindowLevel];
                         [gestureWindow makeKeyAndOrderFront:nil];
@@ -4166,7 +4186,7 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
             @autoreleasepool {
                 mouseClick(8, mx, my);
                 if (!cancelRecognition && nFingers == 0) {
-                    NSString *commandString = [[NSString alloc] initWithUTF8String:finalizeStep(firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
+                    NSString *commandString = [[NSString alloc] initWithUTF8String:finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
                     dispatchCommand(commandString, CHARRECOGNITION);
                     [commandString release];
                 }
@@ -4179,7 +4199,8 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
             isTrackpadRecognizing = 0;
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
-                [gestureWindow setHintText: finalizeStep(firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
+                const char *hint = finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right);
+                dispatch_async(dispatch_get_main_queue(), ^{ [gestureWindow setHintText:hint]; });
                 hintTime = -1;
             }
 
@@ -4193,16 +4214,18 @@ static void trackpadRecognizerOne(const Finger *data, int nFingers, double times
                 left = data[0].px;
             if (lenSqr(lpos[0], lpos[1], data[0].px, data[0].py) > dst) {
                 float deg = atan2(data[0].py - lpos[1], data[0].px - lpos[0]);
-                advanceStep(deg);
+                advanceStep(chars, deg);
                 @autoreleasepool {
                     lpos[0] = data[0].px;
                     lpos[1] = data[0].py;
+                    float drawX = data[0].px, drawY = data[0].py;
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        [gestureWindow addPointX:data[0].px Y:data[0].py];
+                        if (!enAll || !enCharRegTP) return;
+                        [gestureWindow addPointX:drawX Y:drawY];
                     });
                 }
                 hintTime = timestamp;
-                [gestureWindow setHintText: emptyString];
+                dispatch_async(dispatch_get_main_queue(), ^{ [gestureWindow setHintText:emptyString]; });
             }
 
             mouseClick(8, 10000, 10000);
@@ -4219,7 +4242,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
     static float top, bottom, left, right;
     static float fing[2][2];
     static double sttime;
-    static NSMutableString *commandString = nil;
+
 
     static double hintTime;
     static int distCounter = 0;
@@ -4228,14 +4251,14 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
     if (step == 0 && nFingers < 2) {
         step = 1;
     } else if (step == 1 && nFingers == 2) {
-        int left = data[0].px > data[1].px;
+        int leftIndex = data[0].px > data[1].px;
         if (fabs(data[0].px-data[1].px) > charRegIndexRingDistance &&
            fabs(data[0].px-data[1].px) < 0.65 &&
            fabs(data[0].py-data[1].py)< 0.6  &&
-           data[!left].py-data[left].py + data[!left].py > -0.12 &&
+           data[!leftIndex].py-data[leftIndex].py + data[!leftIndex].py > -0.12 &&
            data[0].py > 0.14 && data[1].py > 0.14 &&
            !CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonLeft) &&
-           !(data[0].majorAxis >= 11 && data[1].majorAxis >= 11 && data[!left].angle > 1.5708 && data[left].angle < 1.5708 && data[!left].angle-data[left].angle > 0.5)) {
+           !(data[0].majorAxis >= 11 && data[1].majorAxis >= 11 && data[!leftIndex].angle > 1.5708 && data[leftIndex].angle < 1.5708 && data[!leftIndex].angle-data[leftIndex].angle > 0.5)) {
             @autoreleasepool {
                 x = (data[0].px + data[1].px) / 2;
                 y = (data[0].py + data[1].py) / 2;
@@ -4250,17 +4273,16 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 fing[0][1] = data[0].py;
                 fing[1][0] = data[1].px;
                 fing[1][1] = data[1].py;
-                clearStep();
+                clearStep(chars);
                 top = 0;
                 bottom = 1;
                 left = 1;
                 right = 0;
 
+                distCounter = 0;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [gestureWindow setHintText: emptyString];
-
-                    distCounter = 0;
-
+                    if (!enAll || !enCharRegTP) return;
+                    [gestureWindow setHintText:emptyString];
                     [gestureWindow setUpWindowForTrackpad];
                     [gestureWindow addPointX:x Y:y];
                 });
@@ -4275,12 +4297,9 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
             step = 0;
             @autoreleasepool {
                 if (!cancelRecognition && distCounter == -1) {
-                    if (!commandString) {
-                        commandString = [[NSMutableString alloc] init];
-                    }
-                    [commandString setString:[NSString stringWithUTF8String:finalizeStep(firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)]];
                     if (nFingers != 3) {
-                        dispatchCommand(commandString, CHARRECOGNITION);
+                        NSString *command = [NSString stringWithUTF8String:finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
+                        dispatchCommand(command, CHARRECOGNITION);
                     }
                 }
                 cancelRecognition = 0;
@@ -4293,11 +4312,8 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
         } else {
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
-                @autoreleasepool {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [gestureWindow setHintText: finalizeStep(firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right)];
-                    });
-                };
+                const char *hint = finalizeStep(chars, firstPos[0], firstPos[1], lpos[0], lpos[1], top, bottom, left, right);
+                dispatch_async(dispatch_get_main_queue(), ^{ [gestureWindow setHintText:hint]; });
                 hintTime = -1;
             }
 
@@ -4314,7 +4330,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                 left = x;
             if (lenSqr(lpos[0], lpos[1], x, y) > dst) {
                 float deg = atan2(y - lpos[1], x - lpos[0]);
-                advanceStep(deg);
+                advanceStep(chars, deg);
                 @autoreleasepool {
                     if (distCounter >= 0) {
                         distCounter++;
@@ -4322,6 +4338,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
                             if (lenSqr(fing[0][0], fing[0][1], data[0].px, data[0].py) > 0.003 && lenSqr(fing[1][0], fing[1][1], data[1].px, data[1].py) > 0.003
                                && fabs(lenSqr(fing[0][0], fing[0][1], fing[1][0], fing[1][1])-lenSqr(data[0].px, data[0].py, data[1].px, data[1].py)) < 0.13) {
                                 dispatch_async(dispatch_get_main_queue(), ^{
+                                    if (!enAll || !enCharRegTP) return;
                                     [gestureWindow display];
                                     [gestureWindow setLevel:NSScreenSaverWindowLevel];
                                     [gestureWindow makeKeyAndOrderFront:nil];

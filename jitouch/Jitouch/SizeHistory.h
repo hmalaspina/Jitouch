@@ -18,9 +18,9 @@
 
 
 @interface SizeHistoryKey : NSObject<NSCopying> {
-    const CFTypeRef *windowRef;
+    CFTypeRef windowRef;
 }
-- (void)setWindowRef:(CFTypeRef) a;
+
 - (id)initWithKey:(CFTypeRef)a;
 - (id) copyWithZone:(NSZone *)zone;
 - (BOOL) isEqual:(id)other;

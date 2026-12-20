@@ -20,30 +20,28 @@
 #define ADD_GESTURE(a, gesture, command) [a addObject:[NSDictionary dictionaryWithObjectsAndKeys:gesture, @"Gesture", command, @"Command", @YES, @"IsAction", @0, @"ModifierFlags", @0, @"KeyCode", [NSNumber numberWithInt:NSControlStateValueOn], @"Enable", nil]];
 
 NSMutableDictionary *settings;
-NSMutableDictionary *trackpadMap;
-NSMutableDictionary *magicMouseMap;
-NSMutableDictionary *recognitionMap;
+static NSArray *commandMaps;
 
 //General
-float clickSpeed;
-float stvt;
-int enAll;
-int logLevel;
+_Atomic(float) clickSpeed;
+_Atomic(float) stvt;
+_Atomic(int) enAll;
+_Atomic(int) logLevel;
 
 //Trackpad
-int enTPAll;
-int enHanded;
+_Atomic(int) enTPAll;
+_Atomic(int) enHanded;
 
 //Magic Mouse
-int enMMAll;
-int enMMHanded;
+_Atomic(int) enMMAll;
+_Atomic(int) enMMHanded;
 
 //Character Recognition
-int enCharRegTP;
-int enCharRegMM;
-float charRegIndexRingDistance;
-int charRegMouseButton;
-int enOneDrawing, enTwoDrawing;
+_Atomic(int) enCharRegTP;
+_Atomic(int) enCharRegMM;
+_Atomic(float) charRegIndexRingDistance;
+_Atomic(int) charRegMouseButton;
+_Atomic(int) enOneDrawing, enTwoDrawing;
 
 NSMutableArray *trackpadCommands;
 NSMutableArray *magicMouseCommands;
@@ -200,39 +198,50 @@ BOOL isPrefPane;
     recognitionCommands = [settings objectForKey:@"RecognitionCommands"];
 
 
-    void (^optimize)(NSArray*, NSMutableDictionary*) = ^(NSArray *commands, NSMutableDictionary *map) {
-        for (NSDictionary *app in commands) {
-            NSString *appName = [app objectForKey:@"Application"];
-            if (!isPrefPane) {
-                if ([appName isEqualToString:@"Chrome"])
-                    appName = @"Google Chrome";
-                else if ([appName isEqualToString:@"Word"])
-                    appName = @"Microsoft Word";
-            }
+    // Build off-lock. Published maps are never mutated, even during an edit.
+    NSArray *next = [[NSArray alloc] initWithObjects:
+        [self commandMap:trackpadCommands], [self commandMap:magicMouseCommands],
+        [self commandMap:recognitionCommands], nil];
+    NSArray *previous;
+    @synchronized ([Settings class]) {
+        previous = commandMaps;
+        commandMaps = next;
+    }
+    [previous release];
+}
 
-            NSMutableDictionary *gestures = [[NSMutableDictionary alloc] init];
-            for (NSDictionary *gesture in [app objectForKey:@"Gestures"]) {
-                [gestures setObject:gesture forKey:[gesture objectForKey:@"Gesture"]];
-            }
-            [map setObject:gestures forKey:appName];
-            [gestures release];
++ (NSDictionary *)commandMap:(NSArray *)commands {
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    for (NSDictionary *app in commands) {
+        NSString *name = app[@"Application"];
+        if (!isPrefPane) {
+            if ([name isEqualToString:@"Chrome"]) name = @"Google Chrome";
+            if ([name isEqualToString:@"Word"]) name = @"Microsoft Word";
         }
-    };
+        NSMutableDictionary *gestures = [NSMutableDictionary dictionary];
+        for (NSDictionary *entry in app[@"Gestures"])
+            gestures[entry[@"Gesture"]] = [[entry copy] autorelease];
+        map[name] = gestures;
+    }
+    return map;
+}
 
-    // optimization for trackpad commands
-    [trackpadMap release];
-    trackpadMap = [[NSMutableDictionary alloc] init];
-    optimize(trackpadCommands, trackpadMap);
-
-    // optimization for magicmouse commands
-    [magicMouseMap release];
-    magicMouseMap = [[NSMutableDictionary alloc] init];
-    optimize(magicMouseCommands, magicMouseMap);
-
-    // optimization for recognition commands
-    [recognitionMap release];
-    recognitionMap = [[NSMutableDictionary alloc] init];
-    optimize(recognitionCommands, recognitionMap);
++ (NSDictionary *)mappingForDevice:(int)device application:(NSString *)app
+                          gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned {
+    if (!gesture || device < TRACKPAD || device > CHARRECOGNITION) return nil;
+    @synchronized ([Settings class]) {
+        NSDictionary *map = commandMaps[device];
+        NSDictionary *specific = app ? map[app] : nil;
+        NSDictionary *entry = specific[gesture];
+        // Preserve the click filter's explicit disabled override. Dispatched
+        // actions also consult the per-application catch-all before falling back.
+        if (includeUnassigned && ![entry[@"Enable"] boolValue])
+            entry = specific[@"All Unassigned Gestures"];
+        if (!entry || (includeUnassigned && ![entry[@"Enable"] boolValue]))
+            entry = map[@"All Applications"][gesture];
+        if (![entry[@"Enable"] boolValue]) return nil;
+        return [[entry retain] autorelease];
+    }
 }
 
 + (void)loadSettings {
