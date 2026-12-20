@@ -18,7 +18,6 @@
 #import <IOKit/IOKitLib.h>
 
 #import "Settings.h"
-#import "JitouchAppDelegate.h"
 #import "CursorWindow.h"
 #import "CursorView.h"
 #import "KeyUtility.h"
@@ -163,6 +162,7 @@ static _Atomic(int) disableHorizontalScroll;
 static JTStrokeOverlay *gestureWindow;
 
 static Gesture *me;
+static CursorWindow *cursorWindow;
 
 static _Atomic(int) simulating, simulatingByDevice;
 
@@ -3166,6 +3166,7 @@ static int eventTapTries = 0;
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Initializing.");
     if (self = [super init]) {
         me = self;
+        cursorWindow = [[CursorWindow alloc] init];
 
         systemWideElement = AXUIElementCreateSystemWide();
         gestureWindow = [[JTStrokeOverlay alloc] init];
@@ -3631,6 +3632,7 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
 - (void) dealloc {
     stopDevices();
+    [cursorWindow release];
     [gestureWindow release];
     [windowHistory release];
     [trackpadStroke release];

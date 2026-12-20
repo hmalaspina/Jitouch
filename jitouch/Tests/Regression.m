@@ -127,9 +127,6 @@ static void testCancelledDrawing(void) {
     puts("PASS cancelled mouse strokes stay cancelled through release, independently of trackpad");
 }
 
-@interface JitouchAppDelegate (TestActions)
-- (void)switchChange:(id)sender;
-@end
 static void testDisabledInput(void) {
     CGEventRef event = CGEventCreate(NULL);
     assert(event);
@@ -924,9 +921,24 @@ static void testAboutView(void) {
     puts("PASS embedded SwiftUI About tab layout and rendering");
 }
 
-int main(void) {
+static void testMainMenu(const char *path) {
+    NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
+    assert(data.length);
+    NSNib *nib = [[[NSNib alloc] initWithNibData:data bundle:nil] autorelease];
+    NSArray *objects = nil;
+    assert([nib instantiateWithOwner:NSApp topLevelObjects:&objects]);
+    assert([NSApp.delegate isKindOfClass:JitouchAppDelegate.class]);
+    assert([(JitouchAppDelegate *)NSApp.delegate window]);
+    NSApp.delegate = nil;
+    puts("PASS main menu loads the Swift delegate and connects its window");
+}
+
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
         assert([(NSString *)appID hasPrefix:@"com.jitouch.tests."]);
+        [NSApplication sharedApplication];
+        assert(argc == 2);
+        testMainMenu(argv[1]);
         testPreferences();
         testInvalidPreferences();
         testRecognition();

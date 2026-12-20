@@ -14,6 +14,7 @@
 		7FDB5D23F8FA4739BDF57CCE /* SettingsDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D92498BD0CA41ECA449A402 /* SettingsDialogs.swift */; };
 		EAB3C81AC0DF4934BC2F7D05 /* GesturePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E63AE3167A94AE1BE816ABC /* GesturePreviewView.swift */; };
 		B44F78FC87FB4D2293D31FBE /* PreviewMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B8A415F00D1468989933C1C /* PreviewMotion.swift */; };
+		8AC2663B1A0D462EAB548C6C /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F066F7A6C7C54327B2D01085 /* AppDelegate.swift */; };
 		FE33FC3B961D4B44B37FBA8D /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D062E652874B538A07CC8B /* SettingsModel.swift */; };
 		6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */; };
 		160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1F98A3325D487D84AE2019 /* AboutView.swift */; };
@@ -27,7 +28,6 @@
 		1B981CF11091713E00652C8F /* CursorView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B981CF01091713E00652C8F /* CursorView.m */; };
 		1BF5AA6F10790134000CF532 /* Gesture.m in Sources */ = {isa = PBXBuildFile; fileRef = 1BF5AA6E10790134000CF532 /* Gesture.m */; };
 		1DDD58160DA1D0A300B32029 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 1DDD58140DA1D0A300B32029 /* MainMenu.xib */; };
-		256AC3DA0F4B6AC300CF3369 /* JitouchAppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 256AC3D90F4B6AC300CF3369 /* JitouchAppDelegate.m */; };
 		7B24200A15F945D000EDAD3D /* logosmall@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = 7B24200815F945D000EDAD3D /* logosmall@2x.png */; };
 		7B24200B15F945D000EDAD3D /* logosmalloff@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = 7B24200915F945D000EDAD3D /* logosmalloff@2x.png */; };
 		7B703DB7262EBEA6002157DD /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7B703DB6262EBEA6002157DD /* Cocoa.framework */; };
@@ -62,6 +62,7 @@
 		9D92498BD0CA41ECA449A402 /* SettingsDialogs.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsDialogs.swift; sourceTree = "<group>"; };
 		1E63AE3167A94AE1BE816ABC /* GesturePreviewView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GesturePreviewView.swift; sourceTree = "<group>"; };
 		9B8A415F00D1468989933C1C /* PreviewMotion.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PreviewMotion.swift; sourceTree = "<group>"; };
+		F066F7A6C7C54327B2D01085 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		B0D062E652874B538A07CC8B /* SettingsModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneralSettingsView.swift; sourceTree = "<group>"; };
 		BC1F98A3325D487D84AE2019 /* AboutView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
@@ -70,6 +71,7 @@
 		34AD7701F6144C7D803807C3 /* WindowHistory.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WindowHistory.swift; sourceTree = "<group>"; };
 		2D1FA164F6AE44EC927C4EBE /* StrokeRecognizer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrokeRecognizer.swift; sourceTree = "<group>"; };
 		3DBB1C3ADB544680B4D48C48 /* PreferenceStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PreferenceStore.swift; sourceTree = "<group>"; };
+		B21DCD6B31B89411A5FEA272 /* JitouchBridge.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JitouchBridge.h; sourceTree = "<group>"; };
 		EE3DCD6B31B89411A5FEA272 /* GestureDevice.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GestureDevice.h; sourceTree = "<group>"; };
 		DF45693953F8473085CD72A4 /* CommandResolver.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CommandResolver.swift; sourceTree = "<group>"; };
 		1B981CE210916F5400652C8F /* CursorWindow.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CursorWindow.h; sourceTree = "<group>"; };
@@ -78,8 +80,6 @@
 		1B981CF01091713E00652C8F /* CursorView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = CursorView.m; sourceTree = "<group>"; };
 		1BF5AA6D10790134000CF532 /* Gesture.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Gesture.h; sourceTree = "<group>"; };
 		1BF5AA6E10790134000CF532 /* Gesture.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Gesture.m; sourceTree = "<group>"; };
-		256AC3D80F4B6AC300CF3369 /* JitouchAppDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JitouchAppDelegate.h; sourceTree = "<group>"; };
-		256AC3D90F4B6AC300CF3369 /* JitouchAppDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = JitouchAppDelegate.m; sourceTree = "<group>"; };
 		256AC3F00F4B6AF500CF3369 /* Jitouch_Prefix.pch */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Jitouch_Prefix.pch; sourceTree = "<group>"; };
 		29B97316FDCFA39411CA2CEA /* main.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
 		7B24200815F945D000EDAD3D /* logosmall@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "logosmall@2x.png"; path = "../logosmall@2x.png"; sourceTree = "<group>"; };
@@ -141,6 +141,7 @@
 				9D92498BD0CA41ECA449A402 /* SettingsDialogs.swift */,
 				1E63AE3167A94AE1BE816ABC /* GesturePreviewView.swift */,
 				9B8A415F00D1468989933C1C /* PreviewMotion.swift */,
+				F066F7A6C7C54327B2D01085 /* AppDelegate.swift */,
 				B0D062E652874B538A07CC8B /* SettingsModel.swift */,
 				9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */,
 				BC1F98A3325D487D84AE2019 /* AboutView.swift */,
@@ -149,10 +150,9 @@
 				34AD7701F6144C7D803807C3 /* WindowHistory.swift */,
 				2D1FA164F6AE44EC927C4EBE /* StrokeRecognizer.swift */,
 				3DBB1C3ADB544680B4D48C48 /* PreferenceStore.swift */,
+				B21DCD6B31B89411A5FEA272 /* JitouchBridge.h */,
 				EE3DCD6B31B89411A5FEA272 /* GestureDevice.h */,
 				DF45693953F8473085CD72A4 /* CommandResolver.swift */,
-				256AC3D80F4B6AC300CF3369 /* JitouchAppDelegate.h */,
-				256AC3D90F4B6AC300CF3369 /* JitouchAppDelegate.m */,
 				1BF5AA6D10790134000CF532 /* Gesture.h */,
 				1BF5AA6E10790134000CF532 /* Gesture.m */,
 				1B981CE210916F5400652C8F /* CursorWindow.h */,
@@ -321,7 +321,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				8D11072D0486CEB800E47090 /* main.m in Sources */,
-				256AC3DA0F4B6AC300CF3369 /* JitouchAppDelegate.m in Sources */,
 				1BF5AA6F10790134000CF532 /* Gesture.m in Sources */,
 				1B981CE410916F5400652C8F /* CursorWindow.m in Sources */,
 				1B981CF11091713E00652C8F /* CursorView.m in Sources */,
@@ -332,6 +331,7 @@
 				7FDB5D23F8FA4739BDF57CCE /* SettingsDialogs.swift in Sources */,
 				EAB3C81AC0DF4934BC2F7D05 /* GesturePreviewView.swift in Sources */,
 				B44F78FC87FB4D2293D31FBE /* PreviewMotion.swift in Sources */,
+				8AC2663B1A0D462EAB548C6C /* AppDelegate.swift in Sources */,
 				FE33FC3B961D4B44B37FBA8D /* SettingsModel.swift in Sources */,
 				6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */,
 				160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */,
@@ -392,7 +392,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jitouch.Jitouch;
 				PRODUCT_NAME = Jitouch;
-				SWIFT_OBJC_BRIDGING_HEADER = GestureDevice.h;
+				SWIFT_OBJC_BRIDGING_HEADER = JitouchBridge.h;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -428,7 +428,7 @@
 				MARKETING_VERSION = "2.82.1";
 				PRODUCT_BUNDLE_IDENTIFIER = com.jitouch.Jitouch;
 				PRODUCT_NAME = Jitouch;
-				SWIFT_OBJC_BRIDGING_HEADER = GestureDevice.h;
+				SWIFT_OBJC_BRIDGING_HEADER = JitouchBridge.h;
 				SWIFT_VERSION = 6.0;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				STRIP_INSTALLED_PRODUCT = YES;

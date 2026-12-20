@@ -150,6 +150,15 @@ NSMutableArray *recognitionCommands;
                                              includeUnassigned:includeUnassigned];
 }
 
++ (BOOL)gesturesEnabled { return enAll != 0; }
++ (BOOL)showsIcon { return [settings[@"ShowIcon"] boolValue]; }
++ (BOOL)toggleGestures {
+    int next = !enAll;
+    if (![self setKey:@"enAll" withInt:next]) return NO;
+    enAll = next;
+    return YES;
+}
+
 + (void)loadSettings {
     NSDictionary *values = [JTPreferenceStore loadDomain:(NSString *)appID seed:^(NSDictionary *missing) {
         [self writeValues:missing];

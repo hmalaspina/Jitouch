@@ -56,7 +56,10 @@ extern NSString * const JTSettingsSaveFailed;
 // Exact click filters can skip application discovery unless there is an override.
 + (NSString *)globalCommandForGesture:(NSString *)gesture device:(int)device
                      needsApplication:(BOOL *)needsApplication;
-+ (void)loadSettings;
++ (void)loadSettings NS_SWIFT_NAME(loadPreferences());
++ (BOOL)gesturesEnabled;
++ (BOOL)showsIcon;
++ (BOOL)toggleGestures;
 + (void)applyScalarSettings;
 + (BOOL)setValues:(NSDictionary *)values;
 + (BOOL)isAppleScript:(NSString *)path;

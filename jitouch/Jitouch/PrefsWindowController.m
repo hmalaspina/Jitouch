@@ -14,7 +14,6 @@
 #import "Settings.h"
 #import "GestureCatalog.h"
 #import "Gesture.h"
-#import "JitouchAppDelegate.h"
 #import "KeyUtility.h" // C6a: codeToChar: fallback for the shortcut display string
 
 #define kFingerSpacingSliderMin 0.05f

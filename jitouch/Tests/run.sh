@@ -12,7 +12,7 @@ if [[ ${1:-} == --sanitize ]]; then
   flags+=(-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 fi
 swiftc -swift-version 6 -parse-as-library -whole-module-optimization "${swift_flags[@]}" \
-  -import-objc-header GestureDevice.h -module-name Jitouch -emit-objc-header-path "$work/Jitouch-Swift.h" \
+  -import-objc-header JitouchBridge.h -module-name Jitouch -emit-objc-header-path "$work/Jitouch-Swift.h" \
   -emit-object ./*.swift -o "$work/Jitouch.o"
 clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   -DJITOUCH_PREFERENCES_DOMAIN="\"$domain\"" \
@@ -20,8 +20,9 @@ clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   -L"$(xcrun --show-sdk-path)/usr/lib/swift" \
   ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m \
   CursorView.m CursorWindow.m \
-  KeyUtility.m JitouchAppDelegate.m \
+  KeyUtility.m \
   -F"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks" \
   -framework Carbon -framework Cocoa -framework SwiftUI -framework IOKit \
   -framework ServiceManagement -framework MultitouchSupport -o "$work/regression"
-"$work/regression"
+xcrun ibtool --compile "$work/MainMenu.nib" Base.lproj/MainMenu.xib
+"$work/regression" "$work/MainMenu.nib"
