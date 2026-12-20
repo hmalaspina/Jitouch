@@ -31,6 +31,61 @@ static void testPreferences(void) {
     puts("PASS preferences: first launch, edits, reload and partial defaults");
 }
 
+@interface FailedSaveSettings : Settings
+@end
+@implementation FailedSaveSettings
++ (BOOL)synchronizePreferences { return NO; }
+@end
+
+static void testInvalidPreferences(void) {
+    NSDictionary *original = [[settings copy] autorelease];
+    __block int warnings = 0;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:JTSettingsSaveFailed
+        object:nil queue:nil usingBlock:^(NSNotification *note) { warnings++; }];
+    BOOL saved = [FailedSaveSettings setValues:@{@"Sensitivity":@5, @"LastTab":@"Test"}];
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    assert(!saved && warnings == 1 && [settings isEqual:original]);
+    assert(CFPreferencesAppSynchronize(appID));
+    [Settings loadSettings];
+    assert(stvt == 9 && !settings[@"LastTab"]);
+
+    NSDictionary *good = @{@"Gesture":@"Tap", @"Command":@"Open", @"IsAction":@YES, @"Enable":@YES};
+    NSArray *tree = @[@"bad", @{@"Application":@"All Applications", @"Gestures":@[
+        good, @{}, @42, @{@"Gesture":@"X", @"Command":@"Open", @"Enable":@YES, @"IsAction":@YES,
+                          @"OpenURL":@"file:///tmp/test"}]}];
+    NSDictionary *invalid = @{@"Sensitivity":@999, @"ClickSpeed":@[], @"enAll":@"yes",
+                              @"TrackpadCommands":tree, @"MagicMouseCommands":@42};
+    CFPreferencesSetMultiple((CFDictionaryRef)invalid, NULL, appID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    assert(CFPreferencesAppSynchronize(appID));
+    [Settings loadSettings];
+    assert(!enAll && stvt == 4.6666f && clickSpeed == 0.25f && !magicMouseCommands.count);
+    assert(trackpadCommands.count == 1 && [trackpadCommands[0][@"Gestures"] isEqual:@[good]]);
+    NSArray *raw = (NSArray *)CFPreferencesCopyAppValue(CFSTR("TrackpadCommands"), appID);
+    assert([raw isEqual:tree]);
+    [raw release];
+    assert([Settings setValues:original]);
+    [Settings loadSettings];
+    puts("PASS failed preference batch rollback, warning and malformed saved settings");
+}
+
+static void testCancelledDrawing(void) {
+    initNormPdf();
+    initChars();
+    memcpy(mouseChars, chars, sizeof(chars));
+    mouseRecognizer(0, 0, 0);
+    for (int i = 0; i < nChars; i++) mouseChars[i].score = -100;
+    assert(mouseRecognizer(10, 10, 1));
+    assert(mouseDrawingCancelled && !cancelTrackpadRecognition && !mouseHintTimer);
+    assert(mouseRecognizer(20, 20, 1));
+    assert(!mouseRecognizer(30, 30, 2));
+    cancelTrackpadRecognition = 1;
+    mouseRecognizer(0, 0, 0);
+    assert(!mouseDrawingCancelled && cancelTrackpadRecognition);
+    turnOffGestures();
+    assert(!mouseRecognizer(10, 10, 2));
+    puts("PASS cancelled mouse strokes stay cancelled through release, independently of trackpad");
+}
+
 @interface JitouchAppDelegate (TestActions)
 - (void)switchChange:(id)sender;
 @end
@@ -433,6 +488,11 @@ static void testOpenTargets(void) {
         selectCommand(outline, @"Open File...");
         assert([commandPopup(outline).titleOfSelectedItem isEqual:entry[@"Command"]]);
         assert([[outline itemAtRow:1] isEqual:entry]);
+        assert([Settings isAppleScript:@"/tmp/Test.scptd"]);
+        assert(![Settings isAppleScript:@"/tmp/Test.scpt.pdf"]);
+        controller.choice = @"/tmp/Test.SCPT";
+        selectCommand(outline, @"Open File...");
+        assert([commandPopup(outline).titleOfSelectedItem isEqual:@"Run AppleScript \"Test.SCPT\""]);
         controller.choice = @"/tmp/Document with spaces.pdf";
         selectCommand(outline, @"Open File...");
         assert([[outline itemAtRow:1][@"OpenFilePath"] isEqual:controller.choice]);
@@ -574,6 +634,8 @@ int main(void) {
     @autoreleasepool {
         assert([(NSString *)appID hasPrefix:@"com.jitouch.tests."]);
         testPreferences();
+        testInvalidPreferences();
+        testCancelledDrawing();
         testDisabledInput();
         testMenuSync();
         testLaunchAtLogin();

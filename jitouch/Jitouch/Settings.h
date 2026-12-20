@@ -48,16 +48,22 @@ extern NSMutableArray *trackpadCommands;
 extern NSMutableArray *magicMouseCommands;
 extern NSMutableArray *recognitionCommands;
 
+extern NSString * const JTSettingsSaveFailed;
+
 @interface Settings : NSObject
 
 // Callback threads may keep the returned mapping for their autorelease pool.
 + (NSDictionary *)mappingForDevice:(int)device application:(NSString *)app
                           gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned;
 + (void)loadSettings;
++ (void)applyScalarSettings;
++ (BOOL)setValues:(NSDictionary *)values;
++ (BOOL)isAppleScript:(NSString *)path;
++ (NSURL *)websiteURL:(NSString *)address;
 
-+ (void)setKey:(NSString*)aKey withInt:(int)aValue;
++ (BOOL)setKey:(NSString*)aKey withInt:(int)aValue;
 
-+ (void)setKey:(NSString*)aKey with:(id)aValue;
++ (BOOL)setKey:(NSString*)aKey with:(id)aValue;
 + (NSArray *)defaultCommandsForDevice:(int)device;
 + (void)loadSettings2:(NSDictionary*)newSettings;
 

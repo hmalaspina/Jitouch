@@ -19,6 +19,7 @@
 
 #define ADD_GESTURE(a, gesture, command) [a addObject:[NSDictionary dictionaryWithObjectsAndKeys:gesture, @"Gesture", command, @"Command", @YES, @"IsAction", @0, @"ModifierFlags", @0, @"KeyCode", [NSNumber numberWithInt:NSControlStateValueOn], @"Enable", nil]];
 
+NSString * const JTSettingsSaveFailed = @"JTSettingsSaveFailed";
 NSMutableDictionary *settings;
 static NSArray *commandMaps;
 
@@ -49,16 +50,56 @@ NSMutableArray *recognitionCommands;
 
 @implementation Settings
 
-// Keep the in-memory source used by mapping edits in sync with CFPreferences.
-+ (void)setKey:(NSString *)key withInt:(int)value {
-    [self setKey:key with:@(value)];
+// Keep related changes together. A failed sync can still leave pending
+// writes in CFPreferences, so restore the previous domain values as well.
++ (BOOL)synchronizePreferences {
+    return CFPreferencesAppSynchronize(appID);
 }
 
-+ (void)setKey:(NSString *)key with:(id)value {
-    settings[key] = value;
-    CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, appID);
-    if (!CFPreferencesAppSynchronize(appID))
-        NSLog(@"Failed to save preference %@", key);
++ (BOOL)writeValues:(NSDictionary *)values {
+    NSArray *keys = values.allKeys;
+    NSDictionary *old = (NSDictionary *)CFPreferencesCopyMultiple((CFArrayRef)keys, appID,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetMultiple((CFDictionaryRef)values, NULL, appID,
+                             kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL saved = [self synchronizePreferences];
+    if (!saved) {
+        NSMutableArray *missing = [NSMutableArray arrayWithArray:keys];
+        [missing removeObjectsInArray:old.allKeys ?: @[]];
+        CFPreferencesSetMultiple((CFDictionaryRef)old, (CFArrayRef)missing, appID,
+                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        NSLog(@"Failed to save Jitouch preferences");
+        [NSNotificationCenter.defaultCenter postNotificationName:JTSettingsSaveFailed object:nil];
+    }
+    [old release];
+    return saved;
+}
+
++ (BOOL)setValues:(NSDictionary *)values {
+    if (![self writeValues:values]) return NO;
+    [settings addEntriesFromDictionary:values];
+    return YES;
+}
+
++ (BOOL)setKey:(NSString *)key withInt:(int)value {
+    return [self setKey:key with:@(value)];
+}
+
++ (BOOL)setKey:(NSString *)key with:(id)value {
+    return [self setValues:@{key:value}];
+}
+
++ (BOOL)isAppleScript:(NSString *)path {
+    NSString *extension = path.pathExtension.lowercaseString;
+    return [extension isEqual:@"scpt"] || [extension isEqual:@"scptd"];
+}
+
++ (NSURL *)websiteURL:(NSString *)address {
+    if (![address isKindOfClass:NSString.class]) return nil;
+    NSURL *url = [NSURL URLWithString:address];
+    if (!url.host.length || url.user || url.password || url.port.integerValue > 65535 ||
+        (![url.scheme.lowercaseString isEqual:@"https"] && ![url.scheme.lowercaseString isEqual:@"http"])) return nil;
+    return url;
 }
 
 // Returns the default commands tree for a device (TRACKPAD, MAGICMOUSE or
@@ -135,15 +176,7 @@ NSMutableArray *recognitionCommands;
     };
 }
 
-+ (void)loadSettings2:(NSDictionary*)newSettings {
-    if (!newSettings)
-        return;
-
-    if (settings != newSettings) {
-        [settings release];
-        settings = [[NSMutableDictionary alloc] initWithDictionary:newSettings];
-    }
-
++ (void)applyScalarSettings {
     //General
     enAll = [[settings objectForKey:@"enAll"] intValue];
     clickSpeed = [[settings objectForKey:@"ClickSpeed"] floatValue];
@@ -173,8 +206,18 @@ NSMutableArray *recognitionCommands;
         charRegMouseButton = 0;
     else
         charRegMouseButton = [[settings objectForKey:@"charRegMouseButton"] intValue];
+}
 
++ (void)loadSettings2:(NSDictionary*)newSettings {
+    if (!newSettings)
+        return;
 
+    if (settings != newSettings) {
+        [settings release];
+        settings = [[NSMutableDictionary alloc] initWithDictionary:newSettings];
+    }
+
+    [self applyScalarSettings];
     trackpadCommands = [settings objectForKey:@"TrackpadCommands"];
     magicMouseCommands = [settings objectForKey:@"MagicMouseCommands"];
     recognitionCommands = [settings objectForKey:@"RecognitionCommands"];
@@ -224,18 +267,73 @@ NSMutableArray *recognitionCommands;
     }
 }
 
+static BOOL integerInRange(id value, double minimum, double maximum) {
+    if (![value isKindOfClass:NSNumber.class]) return NO;
+    double number = [value doubleValue];
+    return number >= minimum && number <= maximum && number == trunc(number);
+}
+
+static BOOL validMapping(id entry) {
+    if (![entry isKindOfClass:NSDictionary.class]) return NO;
+    for (NSString *key in @[@"Gesture", @"Command"])
+        if (![entry[key] isKindOfClass:NSString.class] || ![entry[key] length]) return NO;
+    if (!integerInRange(entry[@"Enable"], 0, 1) || !integerInRange(entry[@"IsAction"], 0, 1)) return NO;
+    if ((![entry[@"IsAction"] boolValue] || entry[@"KeyCode"]) &&
+        !integerInRange(entry[@"KeyCode"], 0, USHRT_MAX)) return NO;
+    if (entry[@"ModifierFlags"] && !integerInRange(entry[@"ModifierFlags"], 0, UINT_MAX)) return NO;
+    id path = entry[@"OpenFilePath"];
+    if (path && (![path isKindOfClass:NSString.class] || ![path isAbsolutePath])) return NO;
+    return !entry[@"OpenURL"] || (!path && [Settings websiteURL:entry[@"OpenURL"]]);
+}
+
++ (NSArray *)validatedCommands:(id)commands {
+    if (![commands isKindOfClass:NSArray.class]) return @[];
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSDictionary *app in commands) {
+        if (![app isKindOfClass:NSDictionary.class] ||
+            ![app[@"Application"] isKindOfClass:NSString.class] || ![app[@"Application"] length] ||
+            (app[@"Path"] && ![app[@"Path"] isKindOfClass:NSString.class]) ||
+            ![app[@"Gestures"] isKindOfClass:NSArray.class]) continue;
+        NSMutableArray *entries = [NSMutableArray array];
+        for (NSDictionary *entry in app[@"Gestures"])
+            if (validMapping(entry)) [entries addObject:entry];
+        NSMutableDictionary *copy = [[app mutableCopy] autorelease];
+        copy[@"Gestures"] = entries;
+        [result addObject:copy];
+    }
+    return result;
+}
+
 + (void)loadSettings {
     NSDictionary *saved = (NSDictionary *)CFPreferencesCopyMultiple(NULL, appID,
         kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    NSMutableDictionary *values = [[self defaults] mutableCopy];
+    NSDictionary *defaults = [self defaults];
+    NSMutableDictionary *values = [defaults mutableCopy];
     [values removeObjectsForKeys:saved.allKeys ?: @[]];
-    if (values.count) {
-        CFPreferencesSetMultiple((CFDictionaryRef)values, NULL, appID,
-                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (!CFPreferencesAppSynchronize(appID))
-            NSLog(@"Failed to save default preferences");
-    }
+    if (values.count) [self writeValues:values];
     if (saved) [values addEntriesFromDictionary:saved];
+
+    // Repair only the runtime copy. Preserve the original plist for recovery.
+    for (NSString *key in defaults) {
+        id value = values[key];
+        if ([defaults[key] isKindOfClass:NSArray.class]) {
+            values[key] = [self validatedCommands:value];
+        } else if ([key isEqual:@"Revision"]) {
+            if (!integerInRange(value, 0, INT_MAX)) values[key] = defaults[key];
+        } else if ([key isEqual:@"LogLevel"]) {
+            if (!integerInRange(value, LOG_LEVEL_ERROR, LOG_LEVEL_TRACE)) values[key] = defaults[key];
+        } else if ([key isEqual:@"ClickSpeed"] || [key isEqual:@"Sensitivity"] ||
+                   [key isEqual:@"charRegIndexRingDistance"]) {
+            float number = [value isKindOfClass:NSNumber.class] ? [value floatValue] : NAN;
+            BOOL valid = [key isEqual:@"ClickSpeed"] ? (number >= 0.099999f && number <= 0.4f) :
+                         [key isEqual:@"Sensitivity"] ? (number >= 4 && number <= 10) :
+                         (number >= 0.05f && number <= 0.6f);
+            if (!valid) values[key] = defaults[key];
+        } else if (!integerInRange(value, 0, 1)) {
+            values[key] = @0;
+        }
+    }
+    if (![values[@"LastTab"] isKindOfClass:NSString.class]) [values removeObjectForKey:@"LastTab"];
     [self loadSettings2:values];
     [values release];
     [saved release];

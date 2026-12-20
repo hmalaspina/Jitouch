@@ -308,7 +308,8 @@ static NSString *const PrefsOpenWebsiteCommand = @"Open Website...";
 static const NSInteger PrefsTargetTag = 1001;
 
 static NSString *PrefsFileTitle(NSString *path) {
-    return [NSString stringWithFormat:@"Open \"%@\"", path.lastPathComponent];
+    NSString *verb = [Settings isAppleScript:path] ? @"Run AppleScript" : @"Open";
+    return [NSString stringWithFormat:@"%@ \"%@\"", verb, path.lastPathComponent];
 }
 
 // Each device keeps its own menu of built-in actions and captured shortcuts.
@@ -1026,14 +1027,17 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (deviceControls[key] != control) return;
     BOOL on = [control isKindOfClass:NSPopUpButton.class] ? [(NSPopUpButton *)control indexOfSelectedItem] == 1
                                                          : control.state == NSControlStateValueOn;
+    NSMutableDictionary *changes = [@{key:@(on)} mutableCopy];
     // Keep at least one drawing mode available when the trackpad is enabled.
     if (!on && [key isEqual:@"enOneDrawing"] && !enTwoDrawing)
-        [Settings setKey:@"enTwoDrawing" withInt:1];
+        changes[@"enTwoDrawing"] = @1;
     if (!on && [key isEqual:@"enTwoDrawing"] && !enOneDrawing)
-        [Settings setKey:@"enOneDrawing" withInt:1];
-    [Settings setKey:key withInt:on];
-    [Settings loadSettings2:settings];
-    turnOffGestures();
+        changes[@"enOneDrawing"] = @1;
+    if ([Settings setValues:changes]) {
+        [Settings applyScalarSettings];
+        turnOffGestures();
+    }
+    [changes release];
     [self syncDeviceOptions];
 }
 
@@ -1455,9 +1459,13 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return nil;
 }
 
-- (void)saveCommands:(NSArray *)commands forKey:(NSString *)key {
-    [Settings setKey:key with:commands];
+- (BOOL)saveCommands:(NSArray *)commands forKey:(NSString *)key {
+    if (![Settings setKey:key with:commands]) {
+        [self refreshFromSettingsIncludingMappings:YES];
+        return NO;
+    }
     [Settings loadSettings2:settings];
+    return YES;
 }
 
 // Deep mutable copy of a commands tree (apps -> gestures -> gesture dicts).
@@ -1479,7 +1487,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (NSString *)chooseFileForPath:(NSString *)path {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.message = @"Choose an application, file, or folder to open with this gesture.";
+    panel.message = @"Choose an application, file, or folder. Jitouch asks before running an AppleScript.";
     panel.prompt = @"Choose";
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = YES;
@@ -1496,10 +1504,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSString *address = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!address.length) return nil;
     if (![address containsString:@"://"]) address = [@"https://" stringByAppendingString:address];
-    NSURL *url = [NSURL URLWithString:address];
-    if (!url.host.length || url.user || url.password || url.port.integerValue > 65535 ||
-        (![url.scheme.lowercaseString isEqual:@"https"] && ![url.scheme.lowercaseString isEqual:@"http"])) return nil;
-    return url.absoluteString;
+    return [Settings websiteURL:address].absoluteString;
 }
 
 - (NSString *)chooseWebsite:(NSString *)current {
@@ -1598,11 +1603,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [newGesture setObject:newValue forKey:@"Enable"];
     }
 
-    if (shortcut) {
+    if ([self saveEditedRows:newCommands inOutline:outlineView] && shortcut) {
         PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
         [self rememberShortcut:newGesture inMenu:column.commands];
     }
-    [self saveEditedRows:newCommands inOutline:outlineView];
 }
 
 - (void)toggleAppGestures:(NSButton *)sender {
@@ -1623,7 +1627,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [self saveEditedRows:updated inOutline:outline];
 }
 
-- (void)saveEditedRows:(NSArray *)newCommands inOutline:(NSOutlineView *)outlineView {
+- (BOOL)saveEditedRows:(NSArray *)newCommands inOutline:(NSOutlineView *)outlineView {
     NSArray *commands = [self commandsForOutlineView:outlineView];
     // Edits replace every dictionary. Restore disclosure and selection by
     // position because changing a value does not change the tree structure.
@@ -1632,7 +1636,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         if ([outlineView isItemExpanded:commands[i]]) [expanded addIndex:i];
     NSIndexSet *selection = [[outlineView.selectedRowIndexes copy] autorelease];
     NSPoint origin = outlineView.visibleRect.origin;
-    [self saveCommands:newCommands forKey:[self prefsKeyForDevice:[self deviceForOutlineView:outlineView]]];
+    if (![self saveCommands:newCommands forKey:[self prefsKeyForDevice:[self deviceForOutlineView:outlineView]]]) return NO;
     [outlineView reloadData];
     [expanded enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
         [outlineView expandItem:newCommands[index]];
@@ -1640,6 +1644,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [outlineView selectRowIndexes:selection byExtendingSelection:NO];
     [outlineView scrollPoint:origin];
     [self updateMappingButtons];
+    return YES;
 }
 
 #pragma mark - Mapping buttons state (C4a/C4b/C5b)
@@ -1752,7 +1757,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] removeObjectAtIndex:gestureIndex];
     }
 
-    [self saveCommands:newCommands forKey:prefsKey];
+    if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
     if (isAppRow) {
         // The app count changed: reloadDeviceOutlines refreshes every outline
@@ -1843,7 +1848,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
     [newGestures insertObject:newGesture atIndex:j];
 
-    [self saveCommands:newCommands forKey:prefsKey];
+    if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
     [outlineView reloadData];
     [self expandDeviceOutlines];
@@ -2036,7 +2041,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         return;
     [newCommands addObject:newApp];
 
-    [self saveCommands:newCommands forKey:prefsKey];
+    if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
     // The app count changed: reloadDeviceOutlines refreshes every outline,
     // the empty-state placeholders and the mapping button states.
@@ -2251,7 +2256,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (newCommands == nil)
         return;
 
-    [self saveCommands:newCommands forKey:prefsKey];
+    if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
     // The whole tree changed: refresh every outline, the "(aucune config)"
     // placeholders and the button states; drop the selection (it may point
@@ -2447,36 +2452,36 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Actions
 
 - (IBAction)change:(id)sender {
-    if (sender == swAll) {
-        int value = ([sender state] == NSControlStateValueOn) ? 1 : 0;
-        enAll = value;
-        [Settings setKey:@"enAll" withInt:value];
-        if (!enAll)
-            turnOffGestures();
-        [self updateEnabledState];
-        [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
-    } else if (sender == swShowIcon) {
-        int value = ([sender state] == NSControlStateValueOn) ? 1 : 0;
-        [Settings setKey:@"ShowIcon" withInt:value];
-        [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
+    NSString *key;
+    NSNumber *value;
+    if (sender == swAll || sender == swShowIcon || sender == swCharRegTP) {
+        key = sender == swAll ? @"enAll" : sender == swShowIcon ? @"ShowIcon" : @"enCharRegTP";
+        value = @([sender state] == NSControlStateValueOn);
     } else if (sender == sdClickSpeed) {
-        clickSpeed = 0.5f - [sender floatValue];
-        [Settings setKey:@"ClickSpeed" with:@((float)clickSpeed)];
+        key = @"ClickSpeed";
+        value = @(0.5f - [sender floatValue]);
     } else if (sender == sdSensitivity) {
-        stvt = [sender floatValue];
-        [Settings setKey:@"Sensitivity" with:@((float)stvt)];
-    } else if (sender == swCharRegTP) {
-        enCharRegTP = ([sender state] == NSControlStateValueOn) ? 1 : 0;
-        [Settings setKey:@"enCharRegTP" withInt:enCharRegTP];
-        if (!enCharRegTP) turnOffGestures();
-        [self syncDeviceOptions];
+        key = @"Sensitivity";
+        value = @([sender floatValue]);
     } else if (sender == sdFingerSpacing) {
-        charRegIndexRingDistance = [sender floatValue];
-        [Settings setKey:@"charRegIndexRingDistance" with:@((float)charRegIndexRingDistance)];
+        key = @"charRegIndexRingDistance";
+        value = @([sender floatValue]);
     } else if (sender == loggingMode) {
-        logLevel = (int)[[sender selectedItem] tag];
-        [Settings setKey:@"LogLevel" withInt:logLevel];
+        key = @"LogLevel";
+        value = @((int)[[sender selectedItem] tag]);
+    } else {
+        return;
     }
+    if (![Settings setKey:key with:value]) {
+        [self syncUIFromSettings];
+        return;
+    }
+    [Settings applyScalarSettings];
+    if ((sender == swAll || sender == swCharRegTP) && !value.boolValue) turnOffGestures();
+    if (sender == swAll) [self updateEnabledState];
+    if (sender == swCharRegTP) [self syncDeviceOptions];
+    if (sender == swAll || sender == swShowIcon)
+        [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
 }
 
 #pragma mark - Show

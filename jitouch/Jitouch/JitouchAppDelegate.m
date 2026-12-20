@@ -94,9 +94,10 @@ CursorWindow *cursorWindow;
 }
 
 - (void)switchChange:(id)sender {
-    enAll = !enAll;
+    int next = !enAll;
+    if (![Settings setKey:@"enAll" withInt:next]) return;
+    enAll = next;
     [self refreshMenu];
-    [Settings setKey:@"enAll" withInt:enAll];
     [[PrefsWindowController sharedController] refreshFromSettingsIncludingMappings:NO];
 
     if (!enAll)
@@ -110,7 +111,22 @@ CursorWindow *cursorWindow;
     AXIsProcessTrustedWithOptions((CFDictionaryRef)@{(id)kAXTrustedCheckOptionPrompt: @(YES)});
 }
 
+- (void)settingsSaveFailed:(NSNotification *)notification {
+    static BOOL pending;
+    if (pending) return;
+    pending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = @"Jitouch couldn’t save your settings";
+        alert.informativeText = @"The change was not saved. Check available disk space and try again.";
+        [alert runModal];
+        pending = NO;
+    });
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification {
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsSaveFailed:)
+                                              name:JTSettingsSaveFailed object:nil];
     [Settings loadSettings];
 
     [self refreshMenu];
