@@ -614,7 +614,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [self updateMappingButtons]; // C4a/C4b: keep the button states in sync
 }
 
-#pragma mark - Mapping buttons state (C4a/C4b)
+#pragma mark - Mapping buttons state (C4a/C4b/C5b)
 
 // Returns the app dict targeted by the outline's selection: the selected item
 // itself for an app row, its parent app for a gesture row. nil when nothing
@@ -665,9 +665,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSInteger row = [outlineView selectedRow];
     id item = (row >= 0) ? [outlineView itemAtRow:row] : nil;
 
-    // "−": enabled iff a gesture row (leaf item) is selected in THIS tab.
-    BOOL isGestureRow = (item != nil && [item objectForKey:@"Gestures"] == nil);
-    [removeButton setEnabled:isGestureRow];
+    // "−": enabled iff a row is selected in THIS tab — a gesture row removes
+    // its mapping (C4a), an app row removes the whole app rule (C5b).
+    [removeButton setEnabled:(item != nil)];
 
     // "+": enabled iff a row (app or gesture) is selected AND the target app
     // has at least one gesture not mapped yet.
@@ -677,14 +677,16 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [addButton setEnabled:canAdd];
 }
 
-#pragma mark - Remove mapping (C4a)
+#pragma mark - Remove mapping / app rule (C4a/C5b)
 
-// Removes the gesture->command mapping of the selected gesture row in the
-// emitting tab. The device is identified by the button's tag (0/1/2), so a
-// single action serves all three tabs. Empty selections and app rows are
-// ignored (the button is disabled in those cases anyway). The parent app row
-// is KEPT even when its Gestures list becomes empty (prefpane behavior);
-// removing whole apps is out of scope here (C5).
+// Removes the selected row of the emitting tab. The device is identified by
+// the button's tag (0/1/2), so a single action serves all three tabs. A
+// gesture row removes its gesture->command mapping (C4a); an app row removes
+// the WHOLE app rule with all its gestures (C5b), like the prefpane's
+// removeCommand: (level 0 -> removeObject: of the app dict). No special guard
+// on "All Applications": the prefpane allows deleting any app row, and the
+// engine fallback becoming inoperative is the user's choice. Empty selections
+// are ignored (the button is disabled in that case anyway).
 - (IBAction)removeCommand:(id)sender {
     int device = (int)[sender tag];
     NSOutlineView *outlineView = [self outlineViewForDevice:device];
@@ -695,14 +697,21 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSInteger row = [outlineView selectedRow];
     id item = (row >= 0) ? [outlineView itemAtRow:row] : nil;
-    if (item == nil || [item objectForKey:@"Gestures"] != nil)
-        return; // empty selection or app-level row: nothing to remove
+    if (item == nil)
+        return; // empty selection: nothing to remove
+    BOOL isAppRow = ([item objectForKey:@"Gestures"] != nil);
 
-    // Locate the gesture in the tree (same lookup as the C3 editing path).
-    id parent = [outlineView parentForItem:item];
-    NSUInteger appIndex = (parent != nil) ? [commands indexOfObjectIdenticalTo:parent] : NSNotFound;
-    NSUInteger gestureIndex = (parent != nil) ? [[parent objectForKey:@"Gestures"] indexOfObjectIdenticalTo:item] : NSNotFound;
-    if (appIndex == NSNotFound || gestureIndex == NSNotFound)
+    // Locate the row in the tree (same lookup as the C3 editing path).
+    NSUInteger appIndex = NSNotFound;
+    NSUInteger gestureIndex = NSNotFound;
+    if (isAppRow) {
+        appIndex = [commands indexOfObjectIdenticalTo:item];
+    } else {
+        id parent = [outlineView parentForItem:item];
+        appIndex = (parent != nil) ? [commands indexOfObjectIdenticalTo:parent] : NSNotFound;
+        gestureIndex = (parent != nil) ? [[parent objectForKey:@"Gestures"] indexOfObjectIdenticalTo:item] : NSNotFound;
+    }
+    if (appIndex == NSNotFound || (!isAppRow && gestureIndex == NSNotFound))
         return;
 
     // Apply the removal on a deep mutable copy (see mutableCommandTreeCopy:).
@@ -710,7 +719,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSMutableArray *newCommands = [self mutableCommandTreeCopy:commands];
     if (newCommands == nil)
         return;
-    [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] removeObjectAtIndex:gestureIndex];
+    if (isAppRow) {
+        [newCommands removeObjectAtIndex:appIndex]; // whole app rule, gestures included
+    } else {
+        [[[newCommands objectAtIndex:appIndex] objectForKey:@"Gestures"] removeObjectAtIndex:gestureIndex];
+    }
 
     // Re-point BOTH the device global and the settings dict at the new tree
     // so they keep referencing the same objects, then persist.
@@ -722,11 +735,24 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     // Do NOT use [Settings loadSettings]: stale cfprefsd cache (PORTING.md).
     [Settings loadSettings2:settings];
 
-    [outlineView reloadData];
-    [self expandDeviceOutlines];
-    [self updateMappingButtons];
-    // The "(aucune config)" placeholder only depends on the app count, which
-    // is unchanged here (app rows are kept): no placeholder update needed.
+    if (isAppRow) {
+        // The app count changed: reloadDeviceOutlines refreshes every outline
+        // and the "(aucune config)" placeholder (like addApplication: in C5a).
+        [self reloadDeviceOutlines];
+        [self expandDeviceOutlines];
+        // Drop the selection deterministically: the removed row is gone, the
+        // buttons must gray out, and a second click must not delete the row
+        // that took its place.
+        [outlineView deselectAll:nil];
+        [self updateMappingButtons];
+    } else {
+        // Gesture removal (C4a): the app count is unchanged, so reloading the
+        // emitting outline is enough — the "(aucune config)" placeholder only
+        // depends on the app count.
+        [outlineView reloadData];
+        [self expandDeviceOutlines];
+        [self updateMappingButtons];
+    }
 }
 
 #pragma mark - Add mapping (C4b)
