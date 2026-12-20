@@ -2,7 +2,7 @@
 //  PrefsWindowController.m
 //  Jitouch
 //
-//  Jitouch preferences, built programmatically with AppKit.
+//  AppKit window and mapping editors for the SwiftUI settings panels.
 //  MRC (non-ARC): controls are autoreleased then retained by the view hierarchy.
 //  The controller retains its window across close and reopen.
 //
@@ -20,14 +20,8 @@
 
 #define kFingerSpacingSliderMin 0.05f
 #define kFingerSpacingSliderMax 0.6f
-// C4a/C4b: bottom button bar of the device tabs ("+" add mapping,
-// "−" remove mapping).
-#define kDeviceBarHeight 32.0f
-#define kDeviceBarGap    8.0f
 #define kSidebarWidth          214.0f
-#define kPaneInset             24.0f
 #define kCardCornerRadius      13.0f
-#define kRowInset              14.0f
 
 #pragma mark - Shortcut capture field (C6a, private to this file)
 
@@ -325,16 +319,6 @@ static NSString *PrefsFileTitle(NSString *path) {
 }
 @end
 
-@interface PrefsCard : NSView
-@end
-
-@implementation PrefsCard
-- (void)drawRect:(NSRect)dirtyRect {
-    [[NSColor.labelColor colorWithAlphaComponent:0.05] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:kCardCornerRadius yRadius:kCardCornerRadius] fill];
-}
-@end
-
 // Apply Jitouch preferences to the shared preview without linking the old settings model.
 @interface PrefsGesturePreview : GesturePreviewView
 @property (nonatomic, assign) NSTextField *hintLabel;
@@ -439,7 +423,7 @@ static NSString *PrefsFileTitle(NSString *path) {
 }
 @end
 
-@interface PrefsWindowController () <JTSettingsActions>
+@interface PrefsWindowController () <JTSettingsActions, JTDeviceActions>
 @end
 
 @implementation PrefsWindowController
@@ -479,19 +463,6 @@ static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL
     return sw;
 }
 
-static NSView *PrefsCardView(NSRect frame) {
-    PrefsCard *card = [[[PrefsCard alloc] initWithFrame:frame] autorelease];
-    card.autoresizingMask = NSViewWidthSizable;
-    return card;
-}
-
-static NSView *PrefsRowSeparator(NSRect frame) {
-    NSBox *separator = [[[NSBox alloc] initWithFrame:frame] autorelease];
-    separator.boxType = NSBoxSeparator;
-    separator.autoresizingMask = NSViewWidthSizable;
-    return separator;
-}
-
 // Derives the display name of an .app bundle, using the following fallback chain: localized
 // CFBundleDisplayName, then infoDictionary CFBundleDisplayName, CFBundleName,
 // CFBundleExecutable. Returns nil for unreadable bundles (callers skip them).
@@ -516,7 +487,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (void)dealloc {
     [settingsModel release];
-    [deviceControls release];
+    [devicePanels release];
     [super dealloc];
 }
 
@@ -563,16 +534,10 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     generalItem.view = [settingsModel makeGeneralView];
     [mainTabView addTabViewItem:generalItem];
 
-    deviceControls = [[NSMutableDictionary alloc] init];
-    // Device tabs (Phase B/C3): config trees fed by the Settings globals.
-    // Gesture rows are editable (Command popup, Enable switch).
-    // C4a/C4b/C5a/C5c: each tab also gets a bottom button bar with "+" (add
-    // mapping), "−" (remove mapping/app rule), "+ App" (add application rule)
-    // and "Defaults" (restore device defaults) buttons, tagged with their
-    // device.
-    trackpadOutlineView = [self addDeviceTabWithLabel:@"Trackpad" device:TRACKPAD placeholder:&trackpadPlaceholder addButton:&trackpadAddButton removeButton:&trackpadRemoveButton addAppButton:&trackpadAddAppButton defaultsButton:&trackpadDefaultsButton];
-    magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton addAppButton:&magicMouseAddAppButton defaultsButton:&magicMouseDefaultsButton];
-    recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton addAppButton:&recognitionAddAppButton defaultsButton:&recognitionDefaultsButton];
+    devicePanels = [[NSMutableArray alloc] initWithCapacity:3];
+    trackpadOutlineView = [self addDeviceTab:TRACKPAD];
+    magicMouseOutlineView = [self addDeviceTab:MAGICMOUSE];
+    recognitionOutlineView = [self addDeviceTab:CHARRECOGNITION];
 
     [self addAboutTab];
     NSString *lastTab = settings[@"LastTab"];
@@ -678,111 +643,21 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     } while (response == NSAlertThirdButtonReturn);
 }
 
-#pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
+#pragma mark - Device panels and mapping tables
 
-- (NSButton *)addDeviceCheckbox:(NSString *)title key:(NSString *)key inCard:(NSView *)card x:(CGFloat)x y:(CGFloat)y {
-    NSButton *button = [NSButton checkboxWithTitle:title target:self action:@selector(changeDeviceOption:)];
-    [button sizeToFit];
-    [button setFrameOrigin:NSMakePoint(x, round(y - NSHeight(button.frame) / 2))];
-    button.identifier = key;
-    [card addSubview:button];
-    deviceControls[key] = button;
-    return button;
-}
-
-- (void)addDevicePopup:(NSArray *)titles label:(NSString *)label key:(NSString *)key inCard:(NSView *)card y:(CGFloat)y {
-    NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:
-        NSMakeRect(NSWidth(card.bounds) - kRowInset - 144, y - 13, 144, 26) pullsDown:NO] autorelease];
-    [popup addItemsWithTitles:titles];
-    popup.identifier = key;
-    popup.accessibilityLabel = label;
-    popup.autoresizingMask = NSViewMinXMargin;
-    popup.target = self;
-    popup.action = @selector(changeDeviceOption:);
-    [card addSubview:popup];
-    deviceControls[key] = popup;
-}
-
-- (void)addDeviceOptions:(int)device aboveScroll:(NSScrollView *)scroll inView:(NSView *)view {
-    NSRect frame = scroll.frame;
-    CGFloat height = device == CHARRECOGNITION ? 84 : 42;
-    NSView *card = PrefsCardView(NSMakeRect(NSMinX(frame), NSMaxY(frame) - height, NSWidth(frame), height));
-    card.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
-    [view addSubview:card];
-    frame.size.height -= height + 10;
-    scroll.frame = frame;
-    if (device == CHARRECOGNITION) {
-        [self addDeviceCheckbox:@"Trackpad" key:@"enCharRegTP" inCard:card x:kRowInset y:63];
-        NSButton *one = [self addDeviceCheckbox:@"One finger" key:@"enOneDrawing" inCard:card x:144 y:63];
-        one.toolTip = @"Rest your index finger on the trackpad, tap with your ring finger, then draw with your index finger.";
-        [self addDeviceCheckbox:@"Two fingers" key:@"enTwoDrawing" inCard:card x:264 y:63];
-        [card addSubview:PrefsRowSeparator(NSMakeRect(kRowInset, 42, NSWidth(card.bounds) - 2*kRowInset, 1))];
-        [self addDeviceCheckbox:@"Mouse" key:@"enCharRegMM" inCard:card x:kRowInset y:21];
-        [self addDevicePopup:@[@"Middle button", @"Right button"] label:@"Mouse button for drawing"
-                         key:@"charRegMouseButton" inCard:card y:21];
-    } else {
-        BOOL mouse = device == MAGICMOUSE;
-        [self addDeviceCheckbox:mouse ? @"Enable Magic Mouse gestures" : @"Enable trackpad gestures"
-                            key:mouse ? @"enMMAll" : @"enTPAll" inCard:card x:kRowInset y:21];
-        [self addDevicePopup:@[@"Right-handed", @"Left-handed"] label:@"Handedness"
-                         key:mouse ? @"MMHanded" : @"Handed" inCard:card y:21];
-    }
-}
-
-- (void)syncDeviceOptions {
-    for (NSString *key in deviceControls) {
-        NSButton *control = deviceControls[key];
-        BOOL enabled = [settings[key] boolValue];
-        if ([control isKindOfClass:NSPopUpButton.class])
-            [(NSPopUpButton *)control selectItemAtIndex:enabled ? 1 : 0];
-        else
-            control.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    }
-    [deviceControls[@"Handed"] setEnabled:enTPAll];
-    [deviceControls[@"MMHanded"] setEnabled:enMMAll];
-    [deviceControls[@"charRegMouseButton"] setEnabled:enCharRegMM];
-    [deviceControls[@"enOneDrawing"] setEnabled:enCharRegTP];
-    [deviceControls[@"enTwoDrawing"] setEnabled:enCharRegTP];
-    [settingsModel updatePreferences:settings];
-}
-
-- (void)changeDeviceOption:(NSButton *)control {
-    NSString *key = control.identifier;
-    if (deviceControls[key] != control) return;
-    BOOL on = [control isKindOfClass:NSPopUpButton.class] ? [(NSPopUpButton *)control indexOfSelectedItem] == 1
-                                                         : control.state == NSControlStateValueOn;
-    NSMutableDictionary *changes = [@{key:@(on)} mutableCopy];
-    // Keep at least one drawing mode available when the trackpad is enabled.
-    if (!on && [key isEqual:@"enOneDrawing"] && !enTwoDrawing)
-        changes[@"enTwoDrawing"] = @1;
-    if (!on && [key isEqual:@"enTwoDrawing"] && !enOneDrawing)
-        changes[@"enOneDrawing"] = @1;
+- (void)saveDeviceOptions:(NSDictionary<NSString *, NSNumber *> *)changes {
     if ([Settings setValues:changes]) {
         [Settings applyScalarSettings];
         turnOffGestures();
     }
-    [changes release];
-    [self syncDeviceOptions];
+    [settingsModel updatePreferences:settings];
 }
 
-// Adds a tab with an NSOutlineView (2 levels: applications -> gestures).
-// Application rows summarize how many of their gestures are active.
-// C4a/C4b/C5a/C5c: a bottom button bar is added under the outline ("+" adds
-// a mapping to the target app, "−" removes the selected mapping or app rule,
-// "+ App" adds an application rule, "Defaults" restores the device defaults).
-// Returns the outline view (autoreleased, retained by the view hierarchy);
-// the empty-state placeholder label and the bar buttons are returned
-// via placeholderOut / addButtonOut / removeButtonOut / addAppButtonOut /
-// defaultsButtonOut.
-- (NSOutlineView *)addDeviceTabWithLabel:(NSString *)label device:(int)device placeholder:(NSTextField **)placeholderOut addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut addAppButton:(NSButton **)addAppButtonOut defaultsButton:(NSButton **)defaultsButtonOut {
+- (NSOutlineView *)addDeviceTab:(int)device {
+    NSString *label = [self deviceNameForDevice:device];
     NSTabViewItem *item = [[[NSTabViewItem alloc] initWithIdentifier:label] autorelease];
-    [item setLabel:label];
-    NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
-    [item setView:view];
-    [mainTabView addTabViewItem:item];
-
-    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSInsetRect([view bounds], kPaneInset, 16)] autorelease];
-    [scroll setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    item.label = label;
+    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
     [scroll setHasVerticalScroller:YES];
     [scroll setHasHorizontalScroller:YES];
     scroll.borderType = NSNoBorder;
@@ -794,8 +669,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSTableColumn *gestureCol = [[[NSTableColumn alloc] initWithIdentifier:@"Gesture"] autorelease];
     [[gestureCol headerCell] setStringValue:@"Gesture"];
-    gestureCol.minWidth = 160;
-    [gestureCol setWidth:190];
+    // Start narrow so AppKit can fit all columns before the first SwiftUI layout.
+    gestureCol.minWidth = 152;
+    gestureCol.width = gestureCol.minWidth;
     [gestureCol setResizingMask:NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask];
     [gestureCol setEditable:NO]; // gesture names stay read-only
     [outline addTableColumn:gestureCol];
@@ -836,107 +712,14 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     outline.indentationPerLevel = 18;
     outline.intercellSpacing = NSMakeSize(8, 0);
     outline.style = NSTableViewStyleFullWidth;
+    outline.autoresizingMask = NSViewWidthSizable;
+    outline.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
     [scroll setDocumentView:outline];
-    [view addSubview:scroll];
-    [self addDeviceOptions:device aboveScroll:scroll inView:view];
-
-    // C4a/C4b/C5a/C5c: bottom button bar ("+" add mapping, "−" remove
-    // mapping/app rule, "+ App" add application rule, "Defaults" restore
-    // device defaults). Also shrinks the scroll view to make room for the bar.
-    [self buildDeviceButtonBarInView:view device:device scrollView:scroll addButton:addButtonOut removeButton:removeButtonOut addAppButton:addAppButtonOut defaultsButton:defaultsButtonOut];
-
-    // Placeholder centering: NSTextField top-aligns its text inside a tall
-    // frame, so use a standard 22pt-high label frame centered on the scroll
-    // area, with all four margins flexible (same pattern as the General tab
-    // container) — the label then stays centered when the tab grows or
-    // shrinks. (History: fixed design frame with no autoresizing mask left it
-    // off-center; a full-scroll-height frame stuck the text to the top.)
-    NSRect sf = [scroll frame];
-    CGFloat phHeight = 22.0;
-    NSRect phFrame = NSMakeRect(sf.origin.x,
-                                sf.origin.y + floor((sf.size.height - phHeight) / 2.0),
-                                sf.size.width,
-                                phHeight);
-    NSTextField *placeholder = PrefsLabel(@"No gestures configured", phFrame);
-    [placeholder setAlignment:NSTextAlignmentCenter];
-    [placeholder setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin];
-    [placeholder setHidden:YES];
-    [view addSubview:placeholder];
-    if (placeholderOut) *placeholderOut = placeholder;
-
+    JTDevicePanel *panel = [[[JTDevicePanel alloc] initWithDevice:device actions:self] autorelease];
+    [devicePanels addObject:panel];
+    item.view = [panel makeViewWithModel:settingsModel scroll:scroll];
+    [mainTabView addTabViewItem:item];
     return outline;
-}
-
-// C4a/C4b/C5a/C5c: builds the bottom button bar of a device tab and shrinks
-// the scroll view above it. The bar holds the "+" button (adds a mapping to
-// the target app), the "−" button (removes the selected mapping or app rule),
-// the "+ App" button (adds an application rule) and the "Defaults" button
-// (restores the device's default commands tree), in that order. Each button
-// is tagged with its device so a single action per button type (addCommand: /
-// removeCommand: / addApplication: / restoreDefaults:) serves all three tabs.
-// Layout: the scroll view keeps fixed margins (width/height sizable, no
-// flexible margin) so it stays glued above the bar when the window resizes;
-// the bar sticks to the bottom of the tab (flexible top margin) and stretches
-// horizontally.
-// Returns the bar (autoreleased, retained by the view hierarchy); the buttons
-// are returned via addButtonOut / removeButtonOut / addAppButtonOut /
-// defaultsButtonOut.
-- (NSView *)buildDeviceButtonBarInView:(NSView *)view device:(int)device scrollView:(NSScrollView *)scroll addButton:(NSButton **)addButtonOut removeButton:(NSButton **)removeButtonOut addAppButton:(NSButton **)addAppButtonOut defaultsButton:(NSButton **)defaultsButtonOut {
-    // Move the scroll view's bottom edge up to make room for the bar.
-    NSRect scrollFrame = [scroll frame];
-    scrollFrame.origin.y += kDeviceBarHeight + kDeviceBarGap;
-    scrollFrame.size.height -= kDeviceBarHeight + kDeviceBarGap;
-    [scroll setFrame:scrollFrame];
-
-    NSView *bar = [[[NSView alloc] initWithFrame:NSMakeRect(kPaneInset, 16, [view bounds].size.width - 2 * kPaneInset, kDeviceBarHeight)] autorelease];
-    [bar setAutoresizingMask:NSViewWidthSizable | NSViewMaxYMargin]; // stuck to the bottom, stretched in width
-    [view addSubview:bar];
-
-    NSButton *addButton = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 4, 36, 24)] autorelease];
-    [addButton setTitle:@"+"];
-    addButton.toolTip = @"Add gesture";
-    [addButton setBezelStyle:NSBezelStyleRounded];
-    [addButton setTag:device];
-    [addButton setTarget:self];
-    [addButton setAction:@selector(addCommand:)];
-    [addButton setEnabled:NO]; // initial state: no selection
-    [bar addSubview:addButton];
-    if (addButtonOut) *addButtonOut = addButton;
-
-    NSButton *removeButton = [[[NSButton alloc] initWithFrame:NSMakeRect(44, 4, 36, 24)] autorelease];
-    [removeButton setTitle:@"−"];
-    removeButton.toolTip = @"Remove selected gesture or application";
-    [removeButton setBezelStyle:NSBezelStyleRounded];
-    [removeButton setTag:device];
-    [removeButton setTarget:self];
-    [removeButton setAction:@selector(removeCommand:)];
-    [removeButton setEnabled:NO]; // initial state: no selection
-    [bar addSubview:removeButton];
-    if (removeButtonOut) *removeButtonOut = removeButton;
-
-    // "+ App" (add application rule): always enabled, no selection needed.
-    NSButton *addAppButton = [[[NSButton alloc] initWithFrame:NSMakeRect(88, 4, 124, 24)] autorelease];
-    [addAppButton setTitle:@"Add Application…"];
-    [addAppButton setBezelStyle:NSBezelStyleRounded];
-    [addAppButton setTag:device];
-    [addAppButton setTarget:self];
-    [addAppButton setAction:@selector(addApplication:)];
-    [bar addSubview:addAppButton];
-    if (addAppButtonOut) *addAppButtonOut = addAppButton;
-
-    // "Defaults" (restore the device's default commands tree, C5c): always
-    // enabled, no selection needed.
-    NSButton *defaultsButton = [[[NSButton alloc] initWithFrame:NSMakeRect(NSWidth(bar.bounds) - 138, 4, 138, 24)] autorelease];
-    [defaultsButton setTitle:@"Restore Defaults…"];
-    defaultsButton.autoresizingMask = NSViewMinXMargin;
-    [defaultsButton setBezelStyle:NSBezelStyleRounded];
-    [defaultsButton setTag:device];
-    [defaultsButton setTarget:self];
-    [defaultsButton setAction:@selector(restoreDefaults:)];
-    [bar addSubview:defaultsButton];
-    if (defaultsButtonOut) *defaultsButtonOut = defaultsButton;
-
-    return bar;
 }
 
 - (NSArray *)commandsForOutlineView:(NSOutlineView *)outlineView {
@@ -954,9 +737,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                 [self rememberShortcut:gesture inMenu:column.commands];
         [outline reloadData];
     }
-    [trackpadPlaceholder setHidden:([trackpadCommands count] > 0)];
-    [magicMousePlaceholder setHidden:([magicMouseCommands count] > 0)];
-    [recognitionPlaceholder setHidden:([recognitionCommands count] > 0)];
     [self updateMappingButtons]; // C4a/C4b: the reload may have invalidated the selection
 }
 
@@ -1163,8 +943,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return -1;
 }
 
-// Inverse lookup of deviceForOutlineView: (used by the C4a remove button,
-// which identifies its device through its tag).
 - (NSOutlineView *)outlineViewForDevice:(int)device {
     switch (device) {
         case TRACKPAD:        return trackpadOutlineView;
@@ -1408,43 +1186,23 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return unmapped;
 }
 
-// Updates the "+"/"−" buttons of every tab. Called on selection changes
-// (outlineViewSelectionDidChange:), after reloads and after edits.
+// Only update the button state. Rebuilding the table here would reset
+// the selection, scroll position and expanded application rows.
 - (void)updateMappingButtons {
-    [self updateMappingButtonsForOutlineView:trackpadOutlineView addButton:trackpadAddButton removeButton:trackpadRemoveButton];
-    [self updateMappingButtonsForOutlineView:magicMouseOutlineView addButton:magicMouseAddButton removeButton:magicMouseRemoveButton];
-    [self updateMappingButtonsForOutlineView:recognitionOutlineView addButton:recognitionAddButton removeButton:recognitionRemoveButton];
-}
-
-- (void)updateMappingButtonsForOutlineView:(NSOutlineView *)outlineView addButton:(NSButton *)addButton removeButton:(NSButton *)removeButton {
-    if (outlineView == nil || addButton == nil || removeButton == nil)
-        return; // window not loaded yet
-    NSInteger row = [outlineView selectedRow];
-    id item = (row >= 0) ? [outlineView itemAtRow:row] : nil;
-
-    // "−": enabled iff a row is selected in THIS tab — a gesture row removes
-    // its mapping (C4a), an app row removes the whole app rule (C5b).
-    [removeButton setEnabled:(item != nil)];
-
-    // "+": enabled iff a row (app or gesture) is selected AND the target app
-    // has at least one gesture not mapped yet.
-    NSDictionary *targetApp = [self targetAppForOutlineView:outlineView];
-    int device = [self deviceForOutlineView:outlineView];
-    BOOL canAdd = (targetApp != nil) && ([[self unmappedGesturesForApp:targetApp device:device] count] > 0);
-    [addButton setEnabled:canAdd];
+    for (JTDevicePanel *panel in devicePanels) {
+        NSOutlineView *outline = [self outlineViewForDevice:panel.device];
+        if (!outline) continue;
+        NSDictionary *target = [self targetAppForOutlineView:outline];
+        BOOL canAdd = target && [self unmappedGesturesForApp:target device:panel.device].count > 0;
+        [panel updateWithCanAdd:canAdd canRemove:outline.selectedRow >= 0
+                          empty:[self commandsForOutlineView:outline].count == 0];
+    }
 }
 
 #pragma mark - Remove mapping / app rule (C4a/C5b)
 
-// Removes the selected row of the emitting tab. The device is identified by
-// the button's tag (0/1/2), so a single action serves all three tabs. A
-// gesture row removes its gesture->command mapping (C4a); an app row removes
-// the whole app rule along with its gestures.
-// Any app row can be deleted, including "All Applications", and the
-// engine fallback becoming inoperative is the user's choice. Empty selections
-// are ignored (the button is disabled in that case anyway).
-- (IBAction)removeCommand:(id)sender {
-    int device = (int)[sender tag];
+// Removing an application also removes its mappings, including for All Applications.
+- (void)removeCommandForDevice:(int)device {
     NSOutlineView *outlineView = [self outlineViewForDevice:device];
     NSString *prefsKey = [self prefsKeyForDevice:device];
     NSArray *commands = (outlineView != nil) ? [self commandsForOutlineView:outlineView] : nil;
@@ -1484,8 +1242,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
     if (isAppRow) {
-        // The app count changed: reloadDeviceOutlines refreshes every outline
-        // and the "(aucune config)" placeholder (like addApplication: in C5a).
         [self reloadDeviceOutlines];
         [self expandDeviceOutlines];
         // Drop the selection deterministically: the removed row is gone, the
@@ -1494,9 +1250,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [outlineView deselectAll:nil];
         [self updateMappingButtons];
     } else {
-        // Gesture removal (C4a): the app count is unchanged, so reloading the
-        // emitting outline is enough — the "(aucune config)" placeholder only
-        // depends on the app count.
         [outlineView reloadData];
         [self expandDeviceOutlines];
         [self updateMappingButtons];
@@ -1515,8 +1268,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return @"";
 }
 
-- (IBAction)addCommand:(id)sender {
-    NSOutlineView *outline = [self outlineViewForDevice:(int)[sender tag]];
+- (void)addCommandForDevice:(int)device {
+    NSOutlineView *outline = [self outlineViewForDevice:device];
     [self pickGestureInOutline:outline replacing:nil];
 }
 
@@ -1718,13 +1471,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 #pragma mark - Add application rule (C5a)
 
-// Adds an application rule to the emitting tab's device (button tag 0/1/2,
-// single action for all three tabs). Always enabled: no selection needed.
-// Runs one modal panel to pick the application, then appends the new app dict
-// at the END of the device array (apps are not sorted)
-// through the usual C3 edit pattern.
-- (IBAction)addApplication:(id)sender {
-    int device = (int)[sender tag];
+// Append the new application without changing the order of existing rules.
+- (void)addApplicationForDevice:(int)device {
     NSOutlineView *outlineView = [self outlineViewForDevice:device];
     NSString *prefsKey = [self prefsKeyForDevice:device];
     if (outlineView == nil || prefsKey == nil)
@@ -1736,7 +1484,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSString *name = [choice objectForKey:@"Application"];
     NSString *path = [choice objectForKey:@"Path"];
 
-    // Re-read the tree after the modal loop (defensive, as in addCommand:).
+    // Re-read the tree after the modal loop.
     // A nil tree (device key missing from the plist) starts from empty.
     NSArray *commands = [self commandsForOutlineView:outlineView];
     if (commands == nil)
@@ -1937,14 +1685,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 #pragma mark - Restore defaults (C5c)
 
-// Restores the default commands tree of the emitting tab's device (button
-// tag 0/1/2, single action for all three tabs; always enabled). Asks for
-// confirmation with a warning NSAlert sheet on the preferences window
-// ("Restore default settings?" with OK/Cancel). On OK only,
-// the device's commands array is replaced by the default tree; the general
-// settings are NOT touched.
-- (IBAction)restoreDefaults:(id)sender {
-    int device = (int)[sender tag];
+// Confirm before replacing the mappings for this device.
+- (void)restoreDefaultsForDevice:(int)device {
     NSOutlineView *outlineView = [self outlineViewForDevice:device];
     NSString *prefsKey = [self prefsKeyForDevice:device];
     NSWindow *window = [self window];
@@ -1963,9 +1705,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }];
 }
 
-// Replaces the device's commands tree with the default one (C5c restore,
-// called from the restoreDefaults: alert handler on OK only). Applies through
-// the usual C3 edit pattern; only this device's commands array is touched.
 - (void)applyDefaultCommandsForDevice:(int)device outlineView:(NSOutlineView *)outlineView prefsKey:(NSString *)prefsKey {
     NSArray *commands = [self commandsForOutlineView:outlineView];
     [[commands retain] autorelease]; // keep the old tree alive across the swap (nil-safe)
@@ -1981,9 +1720,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     if (![self saveCommands:newCommands forKey:prefsKey]) return;
 
-    // The whole tree changed: refresh every outline, the "(aucune config)"
-    // placeholders and the button states; drop the selection (it may point
-    // at rows that no longer exist).
     [self reloadDeviceOutlines];
     [self expandDeviceOutlines];
     [outlineView deselectAll:nil];
@@ -2153,21 +1889,20 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 - (void)syncUIFromSettings {
     [self refreshLaunchAtLogin];
     [self refreshAccessibilityStatus];
-    [self syncDeviceOptions];
+    [settingsModel updatePreferences:settings];
 }
 
 - (void)savePreference:(NSString *)key value:(NSNumber *)value {
     BOOL saved = [Settings setKey:key with:value];
     if (saved) {
         [Settings applyScalarSettings];
-        if (([key isEqual:@"enAll"] || [key isEqual:@"enCharRegTP"]) && !value.boolValue)
+        if ([key isEqual:@"enAll"] && !value.boolValue)
             turnOffGestures();
         if ([key isEqual:@"enAll"] || [key isEqual:@"ShowIcon"])
             [(JitouchAppDelegate *)NSApp.delegate refreshMenu];
     }
     // A failed save must also refresh SwiftUI's binding with the prior value.
-    if ([key isEqual:@"enCharRegTP"]) [self syncDeviceOptions];
-    else [settingsModel updatePreferences:settings];
+    [settingsModel updatePreferences:settings];
 }
 
 #pragma mark - Show

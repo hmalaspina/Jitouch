@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		1B4F3CC710AA45500062367C /* Settings.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B4F3CC610AA45500062367C /* Settings.m */; };
+		3FD9DF1F55674E1DB2B5254E /* DeviceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9FAFFD4A02246D0A842C06B /* DeviceSettingsView.swift */; };
+		FE33FC3B961D4B44B37FBA8D /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D062E652874B538A07CC8B /* SettingsModel.swift */; };
 		6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */; };
 		160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1F98A3325D487D84AE2019 /* AboutView.swift */; };
 		739B08FAB94445B2BC2EE506 /* StrokeOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */; };
@@ -50,6 +52,8 @@
 /* Begin PBXFileReference section */
 		1B4F3CC510AA45500062367C /* Settings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Settings.h; sourceTree = "<group>"; };
 		1B4F3CC610AA45500062367C /* Settings.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Settings.m; sourceTree = "<group>"; };
+		E9FAFFD4A02246D0A842C06B /* DeviceSettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DeviceSettingsView.swift; sourceTree = "<group>"; };
+		B0D062E652874B538A07CC8B /* SettingsModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneralSettingsView.swift; sourceTree = "<group>"; };
 		BC1F98A3325D487D84AE2019 /* AboutView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrokeOverlay.swift; sourceTree = "<group>"; };
@@ -124,6 +128,8 @@
 			children = (
 				1B4F3CC510AA45500062367C /* Settings.h */,
 				1B4F3CC610AA45500062367C /* Settings.m */,
+				E9FAFFD4A02246D0A842C06B /* DeviceSettingsView.swift */,
+				B0D062E652874B538A07CC8B /* SettingsModel.swift */,
 				9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */,
 				BC1F98A3325D487D84AE2019 /* AboutView.swift */,
 				348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */,
@@ -310,6 +316,8 @@
 				1B981CE410916F5400652C8F /* CursorWindow.m in Sources */,
 				1B981CF11091713E00652C8F /* CursorView.m in Sources */,
 				1B4F3CC710AA45500062367C /* Settings.m in Sources */,
+				3FD9DF1F55674E1DB2B5254E /* DeviceSettingsView.swift in Sources */,
+				FE33FC3B961D4B44B37FBA8D /* SettingsModel.swift in Sources */,
 				6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */,
 				160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */,
 				739B08FAB94445B2BC2EE506 /* StrokeOverlay.swift in Sources */,

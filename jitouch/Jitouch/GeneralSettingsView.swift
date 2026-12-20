@@ -1,117 +1,5 @@
 import SwiftUI
 
-@MainActor
-@objc(JTSettingsActions)
-protocol SettingsActions: AnyObject {
-    func savePreference(_ key: String, value: NSNumber)
-    func changeLaunchAtLogin(_ enabled: Bool)
-    func openAccessibilitySettings(_ sender: Any?)
-    func revealJitouch(_ sender: Any?)
-    func calibrateSpacing(_ sender: Any?)
-}
-
-/// The controller publishes values after saving, and also when the menu
-/// changes them. The views never write a second set of defaults.
-@MainActor
-@objc(JTSettingsModel)
-final class SettingsModel: NSObject, ObservableObject {
-    private weak var actions: SettingsActions?
-    @Published private var values: [String: NSNumber] = [:]
-    @Published private var loginEnabled = false
-    @Published private var approvalNeeded = false
-    @Published private var trusted = false
-
-    @objc init(actions: SettingsActions) {
-        self.actions = actions
-    }
-
-    @objc func updatePreferences(_ preferences: NSDictionary) {
-        var next: [String: NSNumber] = [:]
-        for case (let key as String, let number as NSNumber) in preferences {
-            next[key] = number
-        }
-        values = next
-    }
-
-    @objc func updateLogin(_ enabled: Bool, requiresApproval: Bool) {
-        loginEnabled = enabled
-        approvalNeeded = requiresApproval
-    }
-
-    @objc func updatePermission(_ granted: Bool) {
-        trusted = granted
-    }
-
-    @objc var gesturesEnabled: Bool {
-        get { values["enAll"]?.boolValue == true }
-        set { actions?.savePreference("enAll", value: NSNumber(value: newValue)) }
-    }
-
-    @objc var showIcon: Bool {
-        get { values["ShowIcon"]?.boolValue == true }
-        set { actions?.savePreference("ShowIcon", value: NSNumber(value: newValue)) }
-    }
-
-    @objc var recognizeOnTrackpad: Bool {
-        get { values["enCharRegTP"]?.boolValue == true }
-        set { actions?.savePreference("enCharRegTP", value: NSNumber(value: newValue)) }
-    }
-
-    @objc var logLevel: Int {
-        get { values["LogLevel"]?.intValue ?? 0 }
-        set { actions?.savePreference("LogLevel", value: NSNumber(value: newValue)) }
-    }
-
-    // Faster taps use a smaller stored time interval.
-    @objc var clickSpeed: Double {
-        get { 0.5 - (values["ClickSpeed"]?.doubleValue ?? 0.25) }
-        set { actions?.savePreference("ClickSpeed", value: NSNumber(value: Float(0.5 - newValue))) }
-    }
-
-    @objc var sensitivity: Double {
-        get { values["Sensitivity"]?.doubleValue ?? 4.6666 }
-        set { actions?.savePreference("Sensitivity", value: NSNumber(value: Float(newValue))) }
-    }
-
-    @objc var fingerSpacing: Double {
-        get { values["charRegIndexRingDistance"]?.doubleValue ?? 0.33 }
-        set { actions?.savePreference("charRegIndexRingDistance", value: NSNumber(value: Float(newValue))) }
-    }
-
-    @objc var launchAtLogin: Bool {
-        get { loginEnabled }
-        set { actions?.changeLaunchAtLogin(newValue) }
-    }
-
-    @objc var loginHelp: String {
-        approvalNeeded ? "Allow Jitouch in System Settings → General → Login Items & Extensions." : ""
-    }
-
-    @objc var permissionStatus: String {
-        trusted ? "Mac control granted" : "Mac control required"
-    }
-
-    @objc var permissionHelp: String {
-        let pane: String
-        if #available(macOS 27.3, *) {
-            pane = "System & App Protection Override"
-        } else {
-            pane = "Accessibility"
-        }
-        return "In \(pane), allow Jitouch to control your Mac. If it’s missing, drag Jitouch.app from Finder into the list."
-    }
-
-    @objc func openSettings() { actions?.openAccessibilitySettings(nil) }
-    @objc func revealApp() { actions?.revealJitouch(nil) }
-    @objc func calibrate() { actions?.calibrateSpacing(nil) }
-
-    @objc func makeGeneralView() -> NSView {
-        let view = NSHostingView(rootView: GeneralSettingsView(model: self))
-        view.sizingOptions = []
-        return view
-    }
-}
-
 struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -123,7 +11,7 @@ struct SettingsCard<Content: View>: View {
     }
 }
 
-private struct GeneralSettingsView: View {
+struct GeneralSettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -154,7 +42,7 @@ private struct GeneralSettingsView: View {
                     permission
                 }
                 section("Tracking") {
-                    slider("Click speed", $model.clickSpeed, 0.1...0.4, step: 0.03, "Slow", "Fast")
+                    slider("Click speed", $model.clickSpeed, SettingsModel.clickSpeedRange, step: 0.03, "Slow", "Fast")
                     Divider()
                     slider("Sensitivity", $model.sensitivity, 4...10, step: 6.0 / 9.0, "High", "Low")
                 }
@@ -166,7 +54,7 @@ private struct GeneralSettingsView: View {
                         Text("Finger spacing")
                         Button("Calibrate…", action: model.calibrate).controlSize(.small)
                         Spacer(minLength: 0)
-                        Slider(value: $model.fingerSpacing, in: 0.05...0.6) {
+                        Slider(value: $model.fingerSpacing, in: SettingsModel.spacingRange) {
                             Text("Finger spacing")
                         } minimumValueLabel: { Text("Narrow") } maximumValueLabel: { Text("Wide") }
                         .labelsHidden()

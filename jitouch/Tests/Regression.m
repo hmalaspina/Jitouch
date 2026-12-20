@@ -189,7 +189,10 @@ static void testMenuSync(void) {
     assert(logLevel == -1 && [settings[@"ShowIcon"] boolValue]);
     model.showIcon = NO;
     model.clickSpeed = 0.1;
-    assert(clickSpeed == 0.4f);
+    assert(clickSpeed == 0.4f && model.clickSpeed == 0.1);
+    model.fingerSpacing = 0.6;
+    assert(model.fingerSpacing == 0.6);
+    model.fingerSpacing = 0.41;
     @autoreleasepool { [controller.window close]; }
     assert(controller.window.contentView && modelFor(controller) == model);
     puts("PASS SwiftUI preferences: menu sync, sliders, log level, persistence and close");
@@ -373,6 +376,9 @@ static void selectCommand(NSOutlineView *outline, NSString *title) {
 @property (copy) NSString *gesture;
 @end
 @implementation TestMappingPreferences
+- (NSDictionary *)runAddApplicationPanelForDevice:(int)device {
+    return @{@"Application":@"All Applications", @"Path":@""};
+}
 - (NSString *)runMappingPanelForDevice:(int)device gestures:(NSArray *)names appName:(NSString *)app editing:(BOOL)editing {
     assert([names containsObject:self.gesture]);
     return self.gesture;
@@ -383,39 +389,89 @@ static void selectCommand(NSOutlineView *outline, NSString *title) {
 }
 @end
 
-static void setDeviceControl(NSControl *control, int value) {
-    if ([control isKindOfClass:NSPopUpButton.class])
-        [(NSPopUpButton *)control selectItemAtIndex:value];
-    else
-        [(NSButton *)control setState:value];
-    assert([control sendAction:control.action to:control.target]);
+static JTDevicePanel *panelFor(PrefsWindowController *controller, int device) {
+    for (JTDevicePanel *panel in [controller valueForKey:@"devicePanels"])
+        if (panel.device == device) return panel;
+    return nil;
+}
+
+static void testDevicePanels(void) {
+    NSArray *keys = @[@"TrackpadCommands", @"MagicMouseCommands", @"RecognitionCommands"];
+    NSArray *views = @[@"trackpadOutlineView", @"magicMouseOutlineView", @"recognitionOutlineView"];
+    NSDictionary *original = [settings dictionaryWithValuesForKeys:keys];
+    assert(([Settings setValues:@{keys[0]:@[], keys[1]:@[], keys[2]:@[]}]));
+    [Settings publishSettings];
+    TestMappingPreferences *controller = [[[TestMappingPreferences alloc] initWithWindow:nil] autorelease];
+    [controller loadWindow];
+    [controller refreshFromSettingsIncludingMappings:YES];
+    NSTabView *tabs = [controller valueForKey:@"mainTabView"];
+    for (int device = TRACKPAD; device <= CHARRECOGNITION; device++) {
+        [tabs selectTabViewItemAtIndex:device + 1];
+        NSOutlineView *outline = [controller valueForKey:views[device]];
+        JTDevicePanel *panel = panelFor(controller, device);
+        assert(panel.empty && !panel.canAdd && !panel.canRemove);
+        [panel addApplication];
+        assert(!panel.empty && panel.canAdd && panel.canRemove && outline.selectedRow == 0);
+        controller.gesture = [GestureCatalog gesturesForDevice:device].firstObject;
+        [panel addCommand];
+        assert(outline.numberOfRows == 2 && outline.selectedRow == 1);
+
+        [controller.window setContentSize:NSMakeSize(900, 700)];
+        renderSettings(controller);
+        [controller.window setContentSize:controller.window.contentMinSize];
+        [controller refreshFromSettingsIncludingMappings:NO];
+        renderSettings(controller);
+        assert(outline.window == controller.window && outline.selectedRow == 1);
+        assert(NSHeight(outline.visibleRect) > 200);
+        NSRect enabled = [outline rectOfColumn:[outline columnWithIdentifier:@"Enable"]];
+        assert(NSMaxX(enabled) <= NSWidth(outline.visibleRect) + 1);
+
+        [panel removeCommand];
+        assert(outline.numberOfRows == 1);
+        [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        [panel removeCommand];
+        assert(outline.numberOfRows == 0 && panel.empty && !panel.canRemove && !panel.canAdd);
+
+        [panel restoreDefaults];
+        assert(controller.window.attachedSheet);
+        [controller.window endSheet:controller.window.attachedSheet returnCode:NSAlertFirstButtonReturn];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+        while (panel.empty && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        assert(!panel.empty && !panel.canRemove);
+        assert([settings[keys[device]] isEqual:[Settings defaultCommandsForDevice:device]]);
+    }
+    [controller.window close];
+    assert([Settings setValues:original]);
+    [Settings publishSettings];
+    puts("PASS SwiftUI device panels: resizing, selection, adding, removing and restoring mappings");
 }
 
 static void testDeviceControls(void) {
     PrefsWindowController *controller = [PrefsWindowController sharedController];
     [controller refreshFromSettingsIncludingMappings:YES];
-    NSDictionary *controls = [controller valueForKey:@"deviceControls"];
-    setDeviceControl(controls[@"Handed"], 1);
-    setDeviceControl(controls[@"enTPAll"], 0);
-    assert(!enTPAll && enMMAll && enHanded && ![controls[@"Handed"] isEnabled]);
-    setDeviceControl(controls[@"enTPAll"], 1);
-    setDeviceControl(controls[@"MMHanded"], 1);
-    setDeviceControl(controls[@"enMMAll"], 0);
-    assert(enTPAll && !enMMAll && enMMHanded);
-    setDeviceControl(controls[@"enMMAll"], 1);
-    setDeviceControl(controls[@"enCharRegMM"], 1);
-    assert([controls[@"charRegMouseButton"] isEnabled]);
-    setDeviceControl(controls[@"charRegMouseButton"], 1);
-    setDeviceControl(controls[@"enCharRegTP"], 1);
-    assert(modelFor(controller).recognizeOnTrackpad);
-    setDeviceControl(controls[@"enTwoDrawing"], 0);
+    JTSettingsModel *model = modelFor(controller);
+    model.trackpadLeftHanded = YES;
+    model.trackpadEnabled = NO;
+    assert(!enTPAll && enMMAll && enHanded && !model.trackpadEnabled);
+    model.trackpadEnabled = YES;
+    model.mouseLeftHanded = YES;
+    model.mouseEnabled = NO;
+    assert(enTPAll && !enMMAll && enMMHanded && !model.mouseEnabled);
+    model.mouseEnabled = YES;
+    model.recognizeOnMouse = YES;
+    assert(model.recognizeOnMouse);
+    model.drawWithRightButton = YES;
+    model.recognizeOnTrackpad = YES;
+    assert(model.recognizeOnTrackpad);
+    model.twoFingers = NO;
     [Settings loadSettings];
     assert(enCharRegTP && enCharRegMM && charRegMouseButton && enOneDrawing && !enTwoDrawing);
     assert(enTPAll && enHanded && enMMAll && enMMHanded);
-    setDeviceControl(controls[@"enCharRegMM"], 0);
-    setDeviceControl(controls[@"enOneDrawing"], 0);
+    model.recognizeOnMouse = NO;
+    model.oneFinger = NO;
     assert(!enOneDrawing && enTwoDrawing && !enCharRegMM);
-    puts("PASS device controls: independent switches, handedness, drawing modes and mouse button");
+    puts("PASS SwiftUI device bindings: independent switches, handedness, drawing modes and mouse button");
 }
 
 static void testMappingEdits(void) {
@@ -463,8 +519,9 @@ static void testFixedCommands(void) {
         NSOutlineView *outline = [controller valueForKey:mouse ? @"magicMouseOutlineView" : @"trackpadOutlineView"];
         [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
         controller.gesture = name;
-        NSButton *add = [controller valueForKey:mouse ? @"magicMouseAddButton" : @"trackpadAddButton"];
-        assert([add sendAction:add.action to:add.target]);
+        JTDevicePanel *panel = panelFor(controller, mouse ? MAGICMOUSE : TRACKPAD);
+        assert(panel.canAdd && panel.canRemove && !panel.empty);
+        [panel addCommand];
         assert([commandPopup(outline).titleOfSelectedItem isEqual:command]);
         assert(commandPopup(outline).numberOfItems == 1);
         [Settings loadSettings];
@@ -814,6 +871,7 @@ int main(void) {
         testOpenTargets();
         testFixedCommands();
         testCalibration();
+        testDevicePanels();
         testDeviceControls();
         testMappingEdits();
         testEventScheduling();
