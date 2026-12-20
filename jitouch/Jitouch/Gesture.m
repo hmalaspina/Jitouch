@@ -467,6 +467,19 @@ static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
     ProcessSerialNumber theTgtAppPSN = {0, 0};
 
     if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess) {
+        // macOS 27 port: never act on OUR OWN windows from this background
+        // thread. The in-app prefs window (Phase A) or the gesture HUD can sit
+        // under the mouse; an AX raise targeting our own process is processed
+        // synchronously in-process, which runs AppKit window ordering
+        // (makeKeyAndOrderFront:) on a secondary thread and traps
+        // (EXC_BREAKPOINT) on macOS 27. Skip own-process elements: the command
+        // then applies to whatever app is focused, as if no window was under
+        // the mouse.
+        pid_t targetPid = 0;
+        if (AXUIElementGetPid(focusedElement, &targetPid) == kAXErrorSuccess && targetPid == getpid()) {
+            CFRelease(focusedElement);
+            return NULL;
+        }
         // Catch app such as TextMate that doesn't provide accessibilty interface
         if (AXUIElementCopyAttributeValue(focusedElement, kAXRoleAttribute, &tmp) != kAXErrorSuccess) {
             if (AXUIElementGetPid(focusedElement, &theTgtAppPID) == kAXErrorSuccess &&
