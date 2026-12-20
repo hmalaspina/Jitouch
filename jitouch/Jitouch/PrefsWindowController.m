@@ -294,8 +294,21 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     // room for the bar.
     [self buildDeviceButtonBarInView:view device:device scrollView:scroll addButton:addButtonOut removeButton:removeButtonOut addAppButton:addAppButtonOut];
 
-    NSTextField *placeholder = PrefsLabel(@"(aucune config)", NSMakeRect(10, 140, 420, 22));
+    // Placeholder centering: NSTextField top-aligns its text inside a tall
+    // frame, so use a standard 22pt-high label frame centered on the scroll
+    // area, with all four margins flexible (same pattern as the General tab
+    // container) — the label then stays centered when the tab grows or
+    // shrinks. (History: fixed design frame with no autoresizing mask left it
+    // off-center; a full-scroll-height frame stuck the text to the top.)
+    NSRect sf = [scroll frame];
+    CGFloat phHeight = 22.0;
+    NSRect phFrame = NSMakeRect(sf.origin.x,
+                                sf.origin.y + floor((sf.size.height - phHeight) / 2.0),
+                                sf.size.width,
+                                phHeight);
+    NSTextField *placeholder = PrefsLabel(@"(aucune config)", phFrame);
     [placeholder setAlignment:NSCenterTextAlignment];
+    [placeholder setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin];
     [placeholder setHidden:YES];
     [view addSubview:placeholder];
     if (placeholderOut) *placeholderOut = placeholder;
