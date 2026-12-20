@@ -24,9 +24,7 @@
 #import "SizeHistory.h"
 #import "KeyUtility.h"
 
-#define TRACKPAD 0
-#define MAGICMOUSE 1
-#define CHARRECOGNITION 2
+#import "GestureDevice.h"
 static const NSString* deviceTypeName[] = {@"trackpad", @"magicmouse", @"charrec"};
 
 static const int builtinTrackpadFamilyIDs[] = {

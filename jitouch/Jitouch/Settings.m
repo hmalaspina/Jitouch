@@ -6,6 +6,7 @@
 //
 
 #import "Settings.h"
+#import "Jitouch-Swift.h"
 #import "GestureCatalog.h" // TRACKPAD / MAGICMOUSE / CHARRECOGNITION device constants
 #import <CoreFoundation/CFPreferences.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -224,9 +225,12 @@ NSMutableArray *recognitionCommands;
 
 
     // Build off-lock. Published maps are never mutated, even during an edit.
-    NSArray *next = [[NSArray alloc] initWithObjects:
-        [self commandMap:trackpadCommands], [self commandMap:magicMouseCommands],
-        [self commandMap:recognitionCommands], nil];
+    NSMutableArray *next = [[NSMutableArray alloc] initWithCapacity:3];
+    for (NSArray *commands in @[trackpadCommands, magicMouseCommands, recognitionCommands]) {
+        JTCommandResolver *resolver = [[JTCommandResolver alloc] initWithCommands:commands];
+        [next addObject:resolver];
+        [resolver release];
+    }
     NSArray *previous;
     @synchronized ([Settings class]) {
         previous = commandMaps;
@@ -235,53 +239,26 @@ NSMutableArray *recognitionCommands;
     [previous release];
 }
 
-+ (NSDictionary *)commandMap:(NSArray *)commands {
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
-    NSMutableSet *overrides = [NSMutableSet set];
-    for (NSDictionary *app in commands) {
-        NSString *name = app[@"Application"];
-        if ([name isEqualToString:@"Chrome"]) name = @"Google Chrome";
-        if ([name isEqualToString:@"Word"]) name = @"Microsoft Word";
-        NSMutableDictionary *gestures = [NSMutableDictionary dictionary];
-        for (NSDictionary *entry in app[@"Gestures"])
-            gestures[entry[@"Gesture"]] = [[entry copy] autorelease];
-        map[name] = gestures;
-        // A disabled per-app mapping also overrides the global click filter.
-        if (![name isEqual:@"All Applications"]) [overrides addObjectsFromArray:gestures.allKeys];
++ (JTCommandResolver *)resolverForDevice:(int)device {
+    if (device < TRACKPAD || device > CHARRECOGNITION) return nil;
+    @synchronized ([Settings class]) {
+        return [[commandMaps[device] retain] autorelease];
     }
-    return @{@"applications":map, @"overrides":overrides};
 }
 
 + (NSString *)globalCommandForGesture:(NSString *)gesture device:(int)device
                      needsApplication:(BOOL *)needsApplication {
-    *needsApplication = NO;
-    if (!gesture || device < TRACKPAD || device > CHARRECOGNITION) return nil;
-    @synchronized ([Settings class]) {
-        NSDictionary *snapshot = commandMaps[device];
-        *needsApplication = [snapshot[@"overrides"] containsObject:gesture];
-        if (*needsApplication) return nil;
-        NSDictionary *entry = snapshot[@"applications"][@"All Applications"][gesture];
-        if (![entry[@"Enable"] boolValue]) return nil;
-        return [[entry[@"Command"] retain] autorelease];
-    }
+    JTCommandResolver *resolver = [self resolverForDevice:device];
+    *needsApplication = gesture && [resolver needsApplicationForGesture:gesture];
+    if (!gesture || *needsApplication) return nil;
+    return [resolver mappingForApplication:nil gesture:gesture includeUnassigned:NO][@"Command"];
 }
 
 + (NSDictionary *)mappingForDevice:(int)device application:(NSString *)app
                           gesture:(NSString *)gesture includeUnassigned:(BOOL)includeUnassigned {
-    if (!gesture || device < TRACKPAD || device > CHARRECOGNITION) return nil;
-    @synchronized ([Settings class]) {
-        NSDictionary *map = commandMaps[device][@"applications"];
-        NSDictionary *specific = app ? map[app] : nil;
-        NSDictionary *entry = specific[gesture];
-        // Preserve the click filter's explicit disabled override. Dispatched
-        // actions also consult the per-application catch-all before falling back.
-        if (includeUnassigned && ![entry[@"Enable"] boolValue])
-            entry = specific[@"All Unassigned Gestures"];
-        if (!entry || (includeUnassigned && ![entry[@"Enable"] boolValue]))
-            entry = map[@"All Applications"][gesture];
-        if (![entry[@"Enable"] boolValue]) return nil;
-        return [[entry retain] autorelease];
-    }
+    if (!gesture) return nil;
+    return [[self resolverForDevice:device] mappingForApplication:app gesture:gesture
+                                             includeUnassigned:includeUnassigned];
 }
 
 static BOOL integerInRange(id value, double minimum, double maximum) {

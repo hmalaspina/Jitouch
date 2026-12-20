@@ -6,11 +6,7 @@
 
 #import <Cocoa/Cocoa.h>
 
-// Device identifiers — same values as Gesture.m:25-27.
-// (Defined here because Gesture.m keeps them private to its translation unit.)
-#define TRACKPAD 0
-#define MAGICMOUSE 1
-#define CHARRECOGNITION 2
+#import "GestureDevice.h"
 
 @interface GestureCatalog : NSObject
 
