@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		1B4F3CC710AA45500062367C /* Settings.m in Sources */ = {isa = PBXBuildFile; fileRef = 1B4F3CC610AA45500062367C /* Settings.m */; };
+		6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */; };
 		160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1F98A3325D487D84AE2019 /* AboutView.swift */; };
 		739B08FAB94445B2BC2EE506 /* StrokeOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */; };
 		1079F768EC774FF7BDCA6C7B /* ApplicationLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A176C0769374421BAAB9B1FB /* ApplicationLauncher.swift */; };
@@ -49,6 +50,7 @@
 /* Begin PBXFileReference section */
 		1B4F3CC510AA45500062367C /* Settings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Settings.h; sourceTree = "<group>"; };
 		1B4F3CC610AA45500062367C /* Settings.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = Settings.m; sourceTree = "<group>"; };
+		9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneralSettingsView.swift; sourceTree = "<group>"; };
 		BC1F98A3325D487D84AE2019 /* AboutView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrokeOverlay.swift; sourceTree = "<group>"; };
 		A176C0769374421BAAB9B1FB /* ApplicationLauncher.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ApplicationLauncher.swift; sourceTree = "<group>"; };
@@ -122,6 +124,7 @@
 			children = (
 				1B4F3CC510AA45500062367C /* Settings.h */,
 				1B4F3CC610AA45500062367C /* Settings.m */,
+				9857E5F60DC943A9A0E0DC48 /* GeneralSettingsView.swift */,
 				BC1F98A3325D487D84AE2019 /* AboutView.swift */,
 				348C98A17B2541E3A3A0DFBA /* StrokeOverlay.swift */,
 				A176C0769374421BAAB9B1FB /* ApplicationLauncher.swift */,
@@ -307,6 +310,7 @@
 				1B981CE410916F5400652C8F /* CursorWindow.m in Sources */,
 				1B981CF11091713E00652C8F /* CursorView.m in Sources */,
 				1B4F3CC710AA45500062367C /* Settings.m in Sources */,
+				6758803F8A594C61957DB58B /* GeneralSettingsView.swift in Sources */,
 				160D2FD9B5364C37A7898264 /* AboutView.swift in Sources */,
 				739B08FAB94445B2BC2EE506 /* StrokeOverlay.swift in Sources */,
 				1079F768EC774FF7BDCA6C7B /* ApplicationLauncher.swift in Sources */,

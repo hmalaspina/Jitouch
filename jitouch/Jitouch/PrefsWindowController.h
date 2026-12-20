@@ -6,21 +6,13 @@
 
 #import <Cocoa/Cocoa.h>
 
+@class JTSettingsModel;
 @class ShortcutCaptureField; // C6a: private capture field class, defined in the .m
 
 @interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate, NSWindowDelegate, NSOpenSavePanelDelegate> {
     NSTabView *mainTabView;
 
-    // The view hierarchy owns the controls (MRC).
-    NSSwitch *swAll;
-    NSSwitch *swShowIcon;
-    NSSwitch *swLaunchAtLogin;
-    NSTextField *accessibilityStatus;
-    NSSlider *sdClickSpeed;
-    NSSlider *sdSensitivity;
-    NSSwitch *swCharRegTP;
-    NSSlider *sdFingerSpacing;
-    NSPopUpButton *loggingMode;
+    JTSettingsModel *settingsModel;
     NSMutableDictionary *deviceControls; // preference key → control
 
     // Device tabs (Phase B/C3): config trees. Gesture rows are editable

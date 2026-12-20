@@ -158,26 +158,44 @@ static void testDisabledInput(void) {
     puts("PASS input filtering: disabled, re-enabled and trackpad disabled");
 }
 
+static JTSettingsModel *modelFor(PrefsWindowController *controller) {
+    return [controller valueForKey:@"settingsModel"];
+}
+
 static void testMenuSync(void) {
     [NSApplication sharedApplication];
     [Settings setKey:@"ShowIcon" withInt:0];
-    enAll = 1;
+    [Settings setKey:@"enAll" withInt:1];
+    [Settings applyScalarSettings];
     JitouchAppDelegate *delegate = [[[JitouchAppDelegate alloc] init] autorelease];
     PrefsWindowController *controller = [PrefsWindowController sharedController];
     @autoreleasepool { [controller loadWindow]; }
-    NSSwitch *toggle = [controller valueForKey:@"swAll"];
-    NSSlider *slider = [controller valueForKey:@"sdSensitivity"];
-    assert(toggle.state && slider.enabled);
+    JTSettingsModel *model = modelFor(controller);
+    assert(model.gesturesEnabled && !model.showIcon);
     [delegate switchChange:nil];
-    assert(!toggle.state && !slider.enabled && ![settings[@"enAll"] boolValue]);
+    assert(!model.gesturesEnabled && ![settings[@"enAll"] boolValue]);
     [delegate switchChange:nil];
-    assert(toggle.state && slider.enabled && [settings[@"enAll"] boolValue]);
+    assert(model.gesturesEnabled && [settings[@"enAll"] boolValue]);
+    model.gesturesEnabled = NO;
+    assert(!enAll);
+    model.gesturesEnabled = YES;
+    model.clickSpeed = 0.4;
+    model.sensitivity = 8;
+    model.fingerSpacing = 0.41;
+    model.logLevel = -1;
+    model.showIcon = YES;
+    [Settings loadSettings];
+    assert(enAll && clickSpeed == 0.1f && stvt == 8 && charRegIndexRingDistance == 0.41f);
+    assert(logLevel == -1 && [settings[@"ShowIcon"] boolValue]);
+    model.showIcon = NO;
+    model.clickSpeed = 0.1;
+    assert(clickSpeed == 0.4f);
     @autoreleasepool { [controller.window close]; }
-    assert(controller.window.contentView && [controller valueForKey:@"swAll"] == toggle);
-    puts("PASS preferences controls synchronize with the menu and survive closing");
+    assert(controller.window.contentView && modelFor(controller) == model);
+    puts("PASS SwiftUI preferences: menu sync, sliders, log level, persistence and close");
 }
 
-// Exercise the real switch without changing the user's login items.
+// Exercise the SwiftUI binding without changing the user's login items.
 @interface TestLoginPreferences : PrefsWindowController
 @property SMAppServiceStatus status;
 @property NSInteger changes;
@@ -197,25 +215,22 @@ static void testMenuSync(void) {
 static void testLaunchAtLogin(void) {
     TestLoginPreferences *controller = [[[TestLoginPreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
-    NSSwitch *toggle = [controller valueForKey:@"swLaunchAtLogin"];
-    assert(toggle.enabled && !toggle.state && controller.changes == 0);
-    toggle.state = NSControlStateValueOn;
-    assert([toggle sendAction:toggle.action to:toggle.target]);
-    assert(controller.status == SMAppServiceStatusEnabled && toggle.state);
-    toggle.state = NSControlStateValueOff;
-    assert([toggle sendAction:toggle.action to:toggle.target]);
-    assert(controller.status == SMAppServiceStatusNotRegistered && !toggle.state);
+    JTSettingsModel *model = modelFor(controller);
+    assert(!model.launchAtLogin && controller.changes == 0);
+    model.launchAtLogin = YES;
+    assert(controller.status == SMAppServiceStatusEnabled && model.launchAtLogin);
+    model.launchAtLogin = NO;
+    assert(controller.status == SMAppServiceStatusNotRegistered && !model.launchAtLogin);
 
     NSNotification *focus = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:controller.window];
     controller.status = SMAppServiceStatusRequiresApproval;
     [controller windowDidBecomeKey:focus];
-    assert(!toggle.state && toggle.toolTip.length);
-    toggle.state = NSControlStateValueOn;
-    assert([toggle sendAction:toggle.action to:toggle.target]);
-    assert(controller.openedSettings && !toggle.state);
+    assert(!model.launchAtLogin && model.loginHelp.length);
+    model.launchAtLogin = YES;
+    assert(controller.openedSettings && !model.launchAtLogin);
     controller.status = SMAppServiceStatusEnabled;
     [controller windowDidBecomeKey:focus];
-    assert(toggle.state && !toggle.toolTip && controller.changes == 2);
+    assert(model.launchAtLogin && !model.loginHelp.length && controller.changes == 2);
     [controller.window close];
     puts("PASS launch at login: toggle, approval and refresh from macOS status (simulated)");
 }
@@ -232,37 +247,39 @@ static void testLaunchAtLogin(void) {
 - (void)revealJitouch:(id)sender { self.revealedApp = YES; }
 @end
 
+static void renderSettings(PrefsWindowController *controller) {
+    [controller.window orderFront:nil];
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    NSView *view = controller.window.contentView;
+    [view layoutSubtreeIfNeeded];
+    NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    assert(image);
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
+}
+
 static void testAccessibilityHelp(void) {
     TestAccessibilityPreferences *controller = [[[TestAccessibilityPreferences alloc] initWithWindow:nil] autorelease];
     [controller loadWindow];
     [controller.window setContentSize:controller.window.contentMinSize];
     [controller.window.contentView layoutSubtreeIfNeeded];
-    NSTextField *status = [controller valueForKey:@"accessibilityStatus"];
-    assert([status.stringValue isEqual:@"Mac control required"]);
+    JTSettingsModel *model = modelFor(controller);
+    assert([model.permissionStatus isEqual:@"Mac control required"]);
     NSString *pane = @"Accessibility";
     if (@available(macOS 27.3, *)) pane = @"System & App Protection Override";
-    BOOL foundHelp = NO;
-    for (NSView *child in status.superview.subviews) {
-        if ([child isKindOfClass:NSTextField.class] && [[(NSTextField *)child stringValue] containsString:pane]) {
-            foundHelp = YES;
-            assert([[(NSTextField *)child cell] cellSizeForBounds:child.bounds].height <= NSHeight(child.bounds));
-        }
-        if (![child isKindOfClass:NSButton.class]) continue;
-        NSButton *button = (NSButton *)child;
-        if (![button.title isEqual:@"Open Settings…"] && ![button.title isEqual:@"Show in Finder"]) continue;
-        assert(!NSIntersectsRect(status.frame, button.frame));
-        assert([button sendAction:button.action to:button.target]);
-    }
-    assert(foundHelp && controller.openedSettings && controller.revealedApp);
+    assert([model.permissionHelp containsString:pane]);
+    renderSettings(controller);
+    [model openSettings];
+    [model revealApp];
+    assert(controller.openedSettings && controller.revealedApp);
     NSNotification *focus = [NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:controller.window];
     controller.trusted = YES;
     [controller windowDidBecomeKey:focus];
-    assert([status.stringValue isEqual:@"Mac control granted"]);
+    assert([model.permissionStatus isEqual:@"Mac control granted"]);
     controller.trusted = NO;
     [controller windowDidBecomeKey:focus];
-    assert([status.stringValue isEqual:@"Mac control required"]);
+    assert([model.permissionStatus isEqual:@"Mac control required"]);
     [controller.window close];
-    puts("PASS Accessibility help: buttons, minimum width and permission refresh (simulated)");
+    puts("PASS SwiftUI permission help: actions, minimum window size and status refresh (simulated)");
 }
 
 @interface PrefsWindowController (PreviewTests)
@@ -390,7 +407,7 @@ static void testDeviceControls(void) {
     assert([controls[@"charRegMouseButton"] isEnabled]);
     setDeviceControl(controls[@"charRegMouseButton"], 1);
     setDeviceControl(controls[@"enCharRegTP"], 1);
-    assert([[controller valueForKey:@"swCharRegTP"] intValue]);
+    assert(modelFor(controller).recognizeOnTrackpad);
     setDeviceControl(controls[@"enTwoDrawing"], 0);
     [Settings loadSettings];
     assert(enCharRegTP && enCharRegMM && charRegMouseButton && enOneDrawing && !enTwoDrawing);
@@ -458,10 +475,6 @@ static void testFixedCommands(void) {
     puts("PASS fixed gesture commands: add, display and reload");
 }
 
-@interface PrefsWindowController (SpacingTests)
-- (void)calibrateSpacing:(id)sender;
-@end
-
 static void spacingTap(float distance) {
     Finger pair[2] = {0};
     pair[0].state = pair[1].state = MTTouchStateTouching;
@@ -491,8 +504,9 @@ static void testCalibration(void) {
         }];
         [NSRunLoop.mainRunLoop addTimer:done forMode:NSModalPanelRunLoopMode];
     }];
-    [controller calibrateSpacing:nil];
+    [modelFor(controller) calibrate];
     assert(fabs(charRegIndexRingDistance - 0.35) < 0.001 && !spacingSession.active);
+    assert(fabs(modelFor(controller).fingerSpacing - 0.35) < 0.001);
     [Settings loadSettings];
     assert(fabs(charRegIndexRingDistance - 0.35) < 0.001);
     puts("PASS calibration: distinct taps, progress, midpoint and persistence");

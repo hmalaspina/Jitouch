@@ -18,12 +18,6 @@
 #import "JitouchAppDelegate.h"
 #import "KeyUtility.h" // C6a: codeToChar: fallback for the shortcut display string
 
-#define kClickSpeedSliderMin    0.1f    // XIB: min 0.1, max 0.4, 11 tick marks
-#define kClickSpeedSliderMax    0.4f
-#define kSensitivitySliderMin   4.0f    // XIB: min 4, max 10, 10 tick marks
-#define kSensitivitySliderMax   10.0f
-// Normalized trackpad width with a slider
-// range covering the default 0.33 and custom values (e.g. 0.15).
 #define kFingerSpacingSliderMin 0.05f
 #define kFingerSpacingSliderMax 0.6f
 // C4a/C4b: bottom button bar of the device tabs ("+" add mapping,
@@ -33,21 +27,7 @@
 #define kSidebarWidth          214.0f
 #define kPaneInset             24.0f
 #define kCardCornerRadius      13.0f
-#define kCardPadY              2.0f
-#define kCardRowHeight         42.0f
-#define kAccessibilityRowHeight 78.0f
 #define kRowInset              14.0f
-#define kEndCaptionWidth       34.0f
-#define kSectionHeaderHeight   18.0f
-#define kSectionHeaderGap      8.0f
-#define kSectionGap            20.0f
-#define kColumnTopInset        16.0f
-#define kSliderLeftX           196.0f
-#define kSliderHeight          22.0f
-#define kPopupWidth            112.0f
-#define kPopupHeight           22.0f
-#define kCaptionGap            8.0f
-#define kCaptionFontSize       11.0f
 
 #pragma mark - Shortcut capture field (C6a, private to this file)
 
@@ -459,6 +439,9 @@ static NSString *PrefsFileTitle(NSString *path) {
 }
 @end
 
+@interface PrefsWindowController () <JTSettingsActions>
+@end
+
 @implementation PrefsWindowController
 
 + (PrefsWindowController *)sharedController {
@@ -496,14 +479,6 @@ static NSSwitch *PrefsSwitch(CGFloat rightEdgeX, CGFloat centerY, id target, SEL
     return sw;
 }
 
-static NSTextField *PrefsHeaderLabel(NSString *title, NSRect frame) {
-    NSTextField *label = [NSTextField labelWithString:title];
-    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-    label.frame = frame;
-    label.autoresizingMask = NSViewWidthSizable;
-    return label;
-}
-
 static NSView *PrefsCardView(NSRect frame) {
     PrefsCard *card = [[[PrefsCard alloc] initWithFrame:frame] autorelease];
     card.autoresizingMask = NSViewWidthSizable;
@@ -515,46 +490,6 @@ static NSView *PrefsRowSeparator(NSRect frame) {
     separator.boxType = NSBoxSeparator;
     separator.autoresizingMask = NSViewWidthSizable;
     return separator;
-}
-
-static CGFloat PrefsCaptionWidth(NSString *text) {
-    NSFont *font = [NSFont systemFontOfSize:kCaptionFontSize];
-    return ceil([text sizeWithAttributes:@{NSFontAttributeName: font}].width) + 4;
-}
-
-static NSTextField *PrefsCaptionLabel(NSString *text, NSRect frame, NSTextAlignment alignment) {
-    NSTextField *label = [[[NSTextField alloc] initWithFrame:frame] autorelease];
-    [label setStringValue:text];
-    [label setBezeled:NO];
-    [label setDrawsBackground:NO];
-    [label setEditable:NO];
-    [label setSelectable:NO];
-    [label setAlignment:alignment];
-    [label setFont:[NSFont systemFontOfSize:kCaptionFontSize]];
-    [label setTextColor:[NSColor secondaryLabelColor]];
-    [label setAutoresizingMask:NSViewMinXMargin];
-    return label;
-}
-
-static NSTextField *PrefsRowLabel(NSString *title, CGFloat x, CGFloat centerY) {
-    NSTextField *label = [NSTextField labelWithString:title];
-    label.font = [NSFont systemFontOfSize:13];
-    [label sizeToFit];
-    [label setFrameOrigin:NSMakePoint(x, round(centerY - NSHeight(label.frame) / 2))];
-    return label;
-}
-
-static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int tickMarks, id target, SEL action) {
-    NSSlider *slider = [[[NSSlider alloc] initWithFrame:frame] autorelease];
-    [slider setMinValue:minValue];
-    [slider setMaxValue:maxValue];
-    if (tickMarks > 0) {
-        [slider setNumberOfTickMarks:tickMarks];
-        [slider setTickMarkPosition:NSTickMarkPositionBelow];
-    }
-    [slider setTarget:target];
-    [slider setAction:action];
-    return slider;
 }
 
 // Derives the display name of an .app bundle, using the following fallback chain: localized
@@ -580,12 +515,13 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
 - (void)dealloc {
+    [settingsModel release];
     [deviceControls release];
     [super dealloc];
 }
 
 - (void)loadWindow {
-    NSRect contentRect = NSMakeRect(0, 0, 796, 580 + kAccessibilityRowHeight);
+    NSRect contentRect = NSMakeRect(0, 0, 796, 658);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect
                                                   styleMask:(NSWindowStyleMaskTitled |
                                                              NSWindowStyleMaskClosable |
@@ -602,7 +538,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     window.toolbar = [[[NSToolbar alloc] initWithIdentifier:@"JitouchSettings"] autorelease];
     window.titlebarAppearsTransparent = YES;
     window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
-    window.contentMinSize = NSMakeSize(700, 560 + kAccessibilityRowHeight);
+    window.contentMinSize = NSMakeSize(700, 638);
     [self setWindow:window];
     [window release];
 
@@ -623,12 +559,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSTabViewItem *generalItem = [[[NSTabViewItem alloc] initWithIdentifier:@"General"] autorelease];
     [generalItem setLabel:@"General"];
-    NSView *generalView = [[[NSView alloc] initWithFrame:mainTabView.bounds] autorelease];
-    [generalView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; // remplit l'onglet
-    [generalItem setView:generalView];
+    settingsModel = [[JTSettingsModel alloc] initWithActions:self];
+    generalItem.view = [settingsModel makeGeneralView];
     [mainTabView addTabViewItem:generalItem];
-
-    [self buildGeneralTab:generalView];
 
     deviceControls = [[NSMutableDictionary alloc] init];
     // Device tabs (Phase B/C3): config trees fed by the Settings globals.
@@ -670,87 +603,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [mainTabView addTabViewItem:item];
 }
 
-#pragma mark - General tab cards (UI-2, System Settings / Liquid Glass style)
-
-// Bottom-up Y of a row inside a card (row 0 = top row).
-- (CGFloat)cardRowBottomForIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
-    return cardH - kCardPadY - (index + 1) * kCardRowHeight;
-}
-
-// Bottom-up Y of the hairline separator ABOVE row `index` (index >= 1).
-- (CGFloat)cardSeparatorYForRowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
-    return cardH - kCardPadY - index * kCardRowHeight;
-}
-
-// Adds the left-aligned row label (sized to its text, glued to the card's
-// left edge) and, for rows after the first, the hairline separator above it.
-- (void)addRowLabel:(NSString *)title toCard:(NSView *)card rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
-    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
-    [card addSubview:PrefsRowLabel(title, kRowInset, centerY)];
-    if (index > 0)
-        [card addSubview:PrefsRowSeparator(NSMakeRect(kRowInset, [self cardSeparatorYForRowIndex:index cardHeight:cardH], [card bounds].size.width - 2 * kRowInset, 1))];
-}
-
-// Adds a "label left + NSSwitch right" row. Returns the switch (autoreleased,
-// owned by the card hierarchy); the caller assigns the ivar.
-- (NSSwitch *)addSwitchRowToCard:(NSView *)card title:(NSString *)title rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
-    [self addRowLabel:title toCard:card rowIndex:index cardHeight:cardH];
-    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
-    NSSwitch *sw = PrefsSwitch([card bounds].size.width - kRowInset, centerY, self, @selector(change:));
-    [sw setAutoresizingMask:NSViewMinXMargin]; // glued to the card's right edge
-    sw.accessibilityLabel = title;
-    [card addSubview:sw];
-    return sw;
-}
-
-// All sliders share a track width and fixed space for both captions.
-- (NSSlider *)addSliderRowToCard:(NSView *)card title:(NSString *)title sliderX:(CGFloat)left minCaption:(NSString *)minCaption maxCaption:(NSString *)maxCaption rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH min:(float)min max:(float)max tickMarks:(int)ticks tickValuesOnly:(BOOL)tickValuesOnly {
-    [self addRowLabel:title toCard:card rowIndex:index cardHeight:cardH];
-    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
-    CGFloat cardW = [card bounds].size.width;
-    CGFloat rightReserve = kRowInset + (maxCaption != nil ? kEndCaptionWidth + kCaptionGap : 0.0f);
-    NSSlider *slider = PrefsSlider(NSMakeRect(left, centerY - kSliderHeight / 2.0, cardW - left - rightReserve, kSliderHeight),
-                                   min, max, ticks, self, @selector(change:));
-    [slider setControlSize:NSControlSizeSmall];
-    [slider setAllowsTickMarkValuesOnly:tickValuesOnly];
-    [slider setAutoresizingMask:NSViewWidthSizable]; // fixed left edge + fixed right reserve, flexible width
-    slider.accessibilityLabel = title;
-    [card addSubview:slider];
-    if (minCaption != nil) {
-        CGFloat w = PrefsCaptionWidth(minCaption);
-        // Right-aligned, ending just before the slider's fixed left edge.
-        // Glued LEFT (overrides the factory default): its position is fixed
-        // from the left like the slider's left edge, so it stays adjacent to
-        // the slider when the card grows.
-        NSTextField *cap = PrefsCaptionLabel(minCaption, NSMakeRect(left - kCaptionGap - w, centerY - 7, w, 14), NSTextAlignmentRight);
-        [cap setAutoresizingMask:NSViewMaxXMargin];
-        [card addSubview:cap];
-    }
-    if (maxCaption != nil) {
-        // Left-aligned, right edge at the row's right inset, glued to the right.
-        [card addSubview:PrefsCaptionLabel(maxCaption, NSMakeRect(cardW - kRowInset - kEndCaptionWidth, centerY - 7, kEndCaptionWidth, 14), NSTextAlignmentLeft)];
-    }
-    return slider;
-}
-
-- (NSPopUpButton *)addLogLevelRowToCard:(NSView *)card rowIndex:(NSInteger)index cardHeight:(CGFloat)cardH {
-    [self addRowLabel:@"Log level" toCard:card rowIndex:index cardHeight:cardH];
-    CGFloat centerY = [self cardRowBottomForIndex:index cardHeight:cardH] + kCardRowHeight / 2.0;
-    NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect([card bounds].size.width - kRowInset - kPopupWidth, centerY - kPopupHeight / 2.0, kPopupWidth, kPopupHeight) pullsDown:NO] autorelease];
-    [popup setControlSize:NSControlSizeSmall];
-    [popup addItemsWithTitles:@[@"Error", @"Default", @"Info", @"Debug", @"Trace"]];
-    [[popup itemAtIndex:0] setTag:-1];
-    [[popup itemAtIndex:1] setTag:0];
-    [[popup itemAtIndex:2] setTag:1];
-    [[popup itemAtIndex:3] setTag:2];
-    [[popup itemAtIndex:4] setTag:3];
-    [popup setTarget:self];
-    [popup setAction:@selector(change:)];
-    [popup setAutoresizingMask:NSViewMinXMargin]; // glued to the card's right edge
-    popup.accessibilityLabel = @"Log level";
-    [card addSubview:popup];
-    return popup;
-}
+#pragma mark - Mac control
 
 - (BOOL)hasAccessibilityPermission {
     // Read the current process's permission without triggering another system prompt.
@@ -758,8 +611,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)refreshAccessibilityStatus {
-    accessibilityStatus.stringValue = [self hasAccessibilityPermission]
-        ? @"Mac control granted" : @"Mac control required";
+    [settingsModel updatePermission:[self hasAccessibilityPermission]];
 }
 
 - (void)openAccessibilitySettings:(id)sender {
@@ -770,105 +622,6 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (void)revealJitouch:(id)sender {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
-}
-
-- (void)addAccessibilityHelpToCard:(NSView *)card {
-    CGFloat width = NSWidth(card.bounds) - 2 * kRowInset;
-    CGFloat top = kCardPadY + kAccessibilityRowHeight;
-    [card addSubview:PrefsRowSeparator(NSMakeRect(kRowInset, top, width, 1))];
-
-    accessibilityStatus = PrefsRowLabel(@"", kRowInset, top - 20);
-    accessibilityStatus.frame = NSMakeRect(kRowInset, top - 29, 180, 18);
-    [card addSubview:accessibilityStatus];
-
-    NSButton *settingsButton = [NSButton buttonWithTitle:@"Open Settings…" target:self action:@selector(openAccessibilitySettings:)];
-    NSButton *finderButton = [NSButton buttonWithTitle:@"Show in Finder" target:self action:@selector(revealJitouch:)];
-    CGFloat right = NSWidth(card.bounds) - kRowInset;
-    for (NSButton *button in @[settingsButton, finderButton]) {
-        button.controlSize = NSControlSizeSmall;
-        [button sizeToFit];
-        right -= NSWidth(button.frame);
-        [button setFrameOrigin:NSMakePoint(right, round(top - 20 - NSHeight(button.frame) / 2))];
-        button.autoresizingMask = NSViewMinXMargin;
-        [card addSubview:button];
-        right -= 8;
-    }
-
-    NSString *pane = @"Accessibility";
-    if (@available(macOS 27.3, *)) pane = @"System & App Protection Override";
-    NSTextField *help = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:
-        @"In %@, allow Jitouch to control your Mac. If it’s missing, drag Jitouch.app from Finder into the list.", pane]];
-    help.font = [NSFont systemFontOfSize:12];
-    help.textColor = NSColor.secondaryLabelColor;
-    help.frame = NSMakeRect(kRowInset, kCardPadY + 6, width, 34);
-    help.autoresizingMask = NSViewWidthSizable;
-    [card addSubview:help];
-}
-
-- (void)buildGeneralTab:(NSView *)view {
-    CGFloat designW = [view bounds].size.width;
-    CGFloat designH = [view bounds].size.height;
-    CGFloat colW = designW - 2 * kPaneInset;
-    CGFloat cardJitouchH = 2 * kCardPadY + 4 * kCardRowHeight + kAccessibilityRowHeight;
-    CGFloat cardPairH = 2 * kCardPadY + 2 * kCardRowHeight;       // 2 rows
-    CGFloat colH = (kSectionHeaderHeight + kSectionHeaderGap + cardJitouchH)
-                 + (kSectionGap + kSectionHeaderHeight + kSectionHeaderGap + cardPairH)
-                 + (kSectionGap + kSectionHeaderHeight + kSectionHeaderGap + cardPairH);
-
-    // Keep labels near their controls even when the window is maximized.
-    NSView *column = [[[NSView alloc] initWithFrame:NSMakeRect(kPaneInset, designH - kColumnTopInset - colH, colW, colH)] autorelease];
-    column.translatesAutoresizingMaskIntoConstraints = NO;
-    [view addSubview:column];
-    NSLayoutConstraint *fill = [column.widthAnchor constraintEqualToAnchor:view.widthAnchor constant:-2 * kPaneInset];
-    fill.priority = NSLayoutPriorityDefaultLow;
-    [NSLayoutConstraint activateConstraints:@[
-        fill,
-        [column.leadingAnchor constraintGreaterThanOrEqualToAnchor:view.leadingAnchor constant:kPaneInset],
-        [column.widthAnchor constraintLessThanOrEqualToConstant:660],
-        [column.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],
-        [column.topAnchor constraintEqualToAnchor:view.topAnchor constant:kColumnTopInset],
-        [column.heightAnchor constraintEqualToConstant:colH]
-    ]];
-
-    CGFloat top = 0.0f; // top-down cursor inside the column
-
-    // --- Section "Jitouch" ---
-    [column addSubview:PrefsHeaderLabel(@"Jitouch", NSMakeRect(4, colH - top - kSectionHeaderHeight, colW - 8, kSectionHeaderHeight))];
-    top += kSectionHeaderHeight + kSectionHeaderGap;
-    NSView *cardJitouch = PrefsCardView(NSMakeRect(0, colH - top - cardJitouchH, colW, cardJitouchH));
-    [column addSubview:cardJitouch];
-    swAll = [self addSwitchRowToCard:cardJitouch title:@"Enable gestures" rowIndex:0 cardHeight:cardJitouchH];
-    swShowIcon = [self addSwitchRowToCard:cardJitouch title:@"Show menu bar icon" rowIndex:1 cardHeight:cardJitouchH];
-    swLaunchAtLogin = [self addSwitchRowToCard:cardJitouch title:@"Launch at login" rowIndex:2 cardHeight:cardJitouchH];
-    swLaunchAtLogin.action = @selector(changeLaunchAtLogin:);
-    loggingMode = [self addLogLevelRowToCard:cardJitouch rowIndex:3 cardHeight:cardJitouchH];
-    [self addAccessibilityHelpToCard:cardJitouch];
-    top += cardJitouchH + kSectionGap;
-
-    // --- Section "Tracking" ---
-    [column addSubview:PrefsHeaderLabel(@"Tracking", NSMakeRect(4, colH - top - kSectionHeaderHeight, colW - 8, kSectionHeaderHeight))];
-    top += kSectionHeaderHeight + kSectionHeaderGap;
-    NSView *cardTracking = PrefsCardView(NSMakeRect(0, colH - top - cardPairH, colW, cardPairH));
-    [column addSubview:cardTracking];
-    // The slider stores 0.5 - clickSpeed, so faster taps are on the right.
-    sdClickSpeed = [self addSliderRowToCard:cardTracking title:@"Click speed" sliderX:kSliderLeftX minCaption:@"Slow" maxCaption:@"Fast" rowIndex:0 cardHeight:cardPairH min:kClickSpeedSliderMin max:kClickSpeedSliderMax tickMarks:11 tickValuesOnly:YES];
-    // A higher contact size threshold requires a larger touch.
-    sdSensitivity = [self addSliderRowToCard:cardTracking title:@"Sensitivity" sliderX:kSliderLeftX minCaption:@"High" maxCaption:@"Low" rowIndex:1 cardHeight:cardPairH min:kSensitivitySliderMin max:kSensitivitySliderMax tickMarks:10 tickValuesOnly:YES];
-    top += cardPairH + kSectionGap;
-
-    // --- Section "Recognition" ---
-    [column addSubview:PrefsHeaderLabel(@"Recognition", NSMakeRect(4, colH - top - kSectionHeaderHeight, colW - 8, kSectionHeaderHeight))];
-    top += kSectionHeaderHeight + kSectionHeaderGap;
-    NSView *cardRecognition = PrefsCardView(NSMakeRect(0, colH - top - cardPairH, colW, cardPairH));
-    [column addSubview:cardRecognition];
-    swCharRegTP = [self addSwitchRowToCard:cardRecognition title:@"Recognize characters on trackpad" rowIndex:0 cardHeight:cardPairH];
-    // Finger spacing is charRegIndexRingDistance, used directly: right = wider.
-    sdFingerSpacing = [self addSliderRowToCard:cardRecognition title:@"Finger spacing" sliderX:242 minCaption:@"Narrow" maxCaption:@"Wide" rowIndex:1 cardHeight:cardPairH min:kFingerSpacingSliderMin max:kFingerSpacingSliderMax tickMarks:0 tickValuesOnly:NO];
-    NSButton *calibrate = [NSButton buttonWithTitle:@"Calibrate…" target:self action:@selector(calibrateSpacing:)];
-    calibrate.controlSize = NSControlSizeSmall;
-    [calibrate sizeToFit];
-    [calibrate setFrameOrigin:NSMakePoint(108, round(NSMidY(sdFingerSpacing.frame) - NSHeight(calibrate.frame)/2))];
-    [cardRecognition addSubview:calibrate];
 }
 
 #pragma mark - Finger spacing calibration
@@ -918,11 +671,9 @@ static NSString *PrefsAppDisplayName(NSString *path) {
         [timer invalidate];
         JTEndFingerSpacingCalibration();
         if (response == NSAlertThirdButtonReturn + 1) {
-            sdFingerSpacing.floatValue = 0.33f;
-            [self change:sdFingerSpacing];
+            settingsModel.fingerSpacing = 0.33;
         } else if (response == NSAlertFirstButtonReturn && threshold > 0) {
-            sdFingerSpacing.floatValue = threshold;
-            [self change:sdFingerSpacing];
+            settingsModel.fingerSpacing = threshold;
         }
     } while (response == NSAlertThirdButtonReturn);
 }
@@ -992,7 +743,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [deviceControls[@"charRegMouseButton"] setEnabled:enCharRegMM];
     [deviceControls[@"enOneDrawing"] setEnabled:enCharRegTP];
     [deviceControls[@"enTwoDrawing"] setEnabled:enCharRegTP];
-    swCharRegTP.state = enCharRegTP ? NSControlStateValueOn : NSControlStateValueOff;
+    [settingsModel updatePreferences:settings];
 }
 
 - (void)changeDeviceOption:(NSButton *)control {
@@ -2353,9 +2104,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
 - (SMAppServiceStatus)refreshLaunchAtLogin {
     SMAppServiceStatus status = [self loginItemStatus];
-    swLaunchAtLogin.state = status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    swLaunchAtLogin.toolTip = status == SMAppServiceStatusRequiresApproval
-        ? @"Allow Jitouch in System Settings → General → Login Items & Extensions." : nil;
+    [settingsModel updateLogin:status == SMAppServiceStatusEnabled
+             requiresApproval:status == SMAppServiceStatusRequiresApproval];
     return status;
 }
 
@@ -2366,8 +2116,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
 }
 
-- (void)changeLaunchAtLogin:(NSSwitch *)sender {
-    BOOL enable = sender.state == NSControlStateValueOn;
+- (void)changeLaunchAtLogin:(BOOL)enable {
     SMAppServiceStatus status = [self loginItemStatus];
     NSError *error = nil;
     if (status != SMAppServiceStatusRequiresApproval && enable != (status == SMAppServiceStatusEnabled))
@@ -2404,56 +2153,21 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 - (void)syncUIFromSettings {
     [self refreshLaunchAtLogin];
     [self refreshAccessibilityStatus];
-    [swAll setState:enAll ? NSControlStateValueOn : NSControlStateValueOff];
-    [swShowIcon setState:[[settings objectForKey:@"ShowIcon"] intValue] ? NSControlStateValueOn : NSControlStateValueOff];
-    [sdClickSpeed setFloatValue:0.5f - clickSpeed];
-    [sdSensitivity setFloatValue:stvt];
     [self syncDeviceOptions];
-    [sdFingerSpacing setFloatValue:charRegIndexRingDistance];
-    [loggingMode selectItemWithTag:logLevel];
-    [self updateEnabledState];
 }
 
-- (void)updateEnabledState {
-    // Tracking sliders are only meaningful when Jitouch is on.
-    BOOL enabled = (enAll != 0);
-    [sdClickSpeed setEnabled:enabled];
-    [sdSensitivity setEnabled:enabled];
-}
-
-#pragma mark - Actions
-
-- (IBAction)change:(id)sender {
-    NSString *key;
-    NSNumber *value;
-    if (sender == swAll || sender == swShowIcon || sender == swCharRegTP) {
-        key = sender == swAll ? @"enAll" : sender == swShowIcon ? @"ShowIcon" : @"enCharRegTP";
-        value = @([sender state] == NSControlStateValueOn);
-    } else if (sender == sdClickSpeed) {
-        key = @"ClickSpeed";
-        value = @(0.5f - [sender floatValue]);
-    } else if (sender == sdSensitivity) {
-        key = @"Sensitivity";
-        value = @([sender floatValue]);
-    } else if (sender == sdFingerSpacing) {
-        key = @"charRegIndexRingDistance";
-        value = @([sender floatValue]);
-    } else if (sender == loggingMode) {
-        key = @"LogLevel";
-        value = @((int)[[sender selectedItem] tag]);
-    } else {
-        return;
+- (void)savePreference:(NSString *)key value:(NSNumber *)value {
+    BOOL saved = [Settings setKey:key with:value];
+    if (saved) {
+        [Settings applyScalarSettings];
+        if (([key isEqual:@"enAll"] || [key isEqual:@"enCharRegTP"]) && !value.boolValue)
+            turnOffGestures();
+        if ([key isEqual:@"enAll"] || [key isEqual:@"ShowIcon"])
+            [(JitouchAppDelegate *)NSApp.delegate refreshMenu];
     }
-    if (![Settings setKey:key with:value]) {
-        [self syncUIFromSettings];
-        return;
-    }
-    [Settings applyScalarSettings];
-    if ((sender == swAll || sender == swCharRegTP) && !value.boolValue) turnOffGestures();
-    if (sender == swAll) [self updateEnabledState];
-    if (sender == swCharRegTP) [self syncDeviceOptions];
-    if (sender == swAll || sender == swShowIcon)
-        [(JitouchAppDelegate *)[NSApp delegate] refreshMenu];
+    // A failed save must also refresh SwiftUI's binding with the prior value.
+    if ([key isEqual:@"enCharRegTP"]) [self syncDeviceOptions];
+    else [settingsModel updatePreferences:settings];
 }
 
 #pragma mark - Show
