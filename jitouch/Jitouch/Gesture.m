@@ -60,9 +60,6 @@ static const int magicTrackpadFamilyIDs[] = {
 #define IGNOREKEY 7
 
 
-// to suppress "'CGPostKeyboardEvent' is deprecated" warnings
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-
 #ifndef DEBUG
 #define DEBUG FALSE
 #endif
@@ -503,69 +500,51 @@ static void maximizeWindow(CFTypeRef window, int pos) {
         [windowHistory recordWindow:window before:before after:NSMakeRect(appX, appY, appW, appH)];
 }
 
-static NSString* nameOfAxui(CFTypeRef ref) {
-    pid_t theTgtAppPID = 0;
-    ProcessSerialNumber theTgtAppPSN = {0, 0};
-    CFStringRef processName = NULL;
-    if (ref && AXUIElementGetPid(ref, &theTgtAppPID) == kAXErrorSuccess &&
-        GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr) {
-        CopyProcessName(&theTgtAppPSN, &processName);
-    }
-    return (NSString *)processName;
+static NSRunningApplication *applicationForElement(AXUIElementRef element) {
+    pid_t pid;
+    if (!element || AXUIElementGetPid(element, &pid) != kAXErrorSuccess || pid <= 0) return nil;
+    return [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+}
+
+static NSString *nameOfAxui(AXUIElementRef element) {
+    NSRunningApplication *app = applicationForElement(element);
+    return app.localizedName ?: app.executableURL.lastPathComponent;
 }
 
 static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) CF_RETURNS_RETAINED;
 static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
-    AXUIElementRef focusedElement = NULL;
-    CFTypeRef windowRef = NULL, tmp = NULL;
-    pid_t theTgtAppPID = 0;
-    ProcessSerialNumber theTgtAppPSN = {0, 0};
+    AXUIElementRef element = NULL;
+    if (!systemWideElement ||
+        AXUIElementCopyElementAtPosition(systemWideElement, x, y, &element) != kAXErrorSuccess || !element)
+        return NULL;
 
-    if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess && focusedElement) {
-        // macOS 27 port: never act on OUR OWN windows from this background
-        // thread. The in-app prefs window (Phase A) or the gesture HUD can sit
-        // under the mouse; an AX raise targeting our own process is processed
-        // synchronously in-process, which runs AppKit window ordering
-        // (makeKeyAndOrderFront:) on a secondary thread and traps
-        // (EXC_BREAKPOINT) on macOS 27. Skip own-process elements: the command
-        // then applies to whatever app is focused, as if no window was under
-        // the mouse.
-        pid_t targetPid = 0;
-        if (AXUIElementGetPid(focusedElement, &targetPid) == kAXErrorSuccess && targetPid == getpid()) {
-            CFRelease(focusedElement);
-            return NULL;
-        }
-        // Catch app such as TextMate that doesn't provide accessibilty interface
-        if (AXUIElementCopyAttributeValue(focusedElement, kAXRoleAttribute, &tmp) != kAXErrorSuccess) {
-            if (AXUIElementGetPid(focusedElement, &theTgtAppPID) == kAXErrorSuccess &&
-                GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr &&
-                SetFrontProcess(&theTgtAppPSN) == noErr) {
-                CFRelease(focusedElement);
-                if (AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, &tmp) != kAXErrorSuccess) return NULL;
-                if (tmp && AXUIElementCopyAttributeValue(tmp, kAXFocusedWindowAttribute, &windowRef) == kAXErrorSuccess) {
-                    CFRelease(tmp);
-                    return windowRef;
-                }
-                CFSafeRelease(tmp);
-                return NULL;
-            }
-            CFRelease(focusedElement);
-        } else {
-            CFRelease(tmp);
-            if (AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef) != kAXErrorSuccess || !windowRef) {
-                windowRef = focusedElement;
-            } else {
-                CFRelease(focusedElement);
-            }
-            AXUIElementPerformAction(windowRef, kAXRaiseAction);
-            if (AXUIElementGetPid(windowRef, &theTgtAppPID) == kAXErrorSuccess &&
-                GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr &&
-                SetFrontProcessWithOptions(&theTgtAppPSN, kSetFrontProcessFrontWindowOnly) == noErr) {
-            }
-            return windowRef;
-        }
+    // AX raises on our own windows would run AppKit on a callback thread.
+    NSRunningApplication *app = applicationForElement(element);
+    if (!app || app.processIdentifier == getpid()) {
+        CFRelease(element);
+        return NULL;
     }
-    return nil;
+
+    CFTypeRef window = NULL, role = NULL;
+    if (AXUIElementCopyAttributeValue(element, kAXRoleAttribute, &role) != kAXErrorSuccess) {
+        CFRelease(element);
+        if (![app activateWithOptions:0]) return NULL;
+        // Activation is asynchronous. Ask the intended app for its own
+        // focused window, since the system focus may still be elsewhere.
+        AXUIElementRef target = AXUIElementCreateApplication(app.processIdentifier);
+        if (!target) return NULL;
+        AXUIElementCopyAttributeValue(target, kAXFocusedWindowAttribute, &window);
+        CFRelease(target);
+        return window;
+    }
+    CFSafeRelease(role);
+    if (AXUIElementCopyAttributeValue(element, kAXWindowAttribute, &window) != kAXErrorSuccess || !window)
+        window = element;
+    else
+        CFRelease(element);
+    AXUIElementPerformAction(window, kAXRaiseAction);
+    [app activateWithOptions:0];
+    return window;
 }
 
 static _Atomic(CGFloat) findTabGroup_lx;
@@ -624,23 +603,12 @@ static int selectSafariTab(unsigned session) {
     getMousePosition(&x, &y);
     AXUIElementRef focusedElement = NULL;
     CFTypeRef windowRef = NULL;
-    pid_t theTgtAppPID = 0;
-    ProcessSerialNumber theTgtAppPSN = {0, 0};
-
     if (systemWideElement && AXUIElementCopyElementAtPosition(systemWideElement, x, y, &focusedElement) == kAXErrorSuccess && focusedElement) {
-        if (AXUIElementGetPid(focusedElement, &theTgtAppPID) == kAXErrorSuccess &&
-            GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr) {
-
-            CFStringRef processName = NULL;
-            CopyProcessName(&theTgtAppPSN, &processName);
-            if (processName && CFStringCompare(processName, CFSTR("Safari"), 0) == kCFCompareEqualTo) {
-
-                AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef);
-                findTabGroup2(windowRef ?: focusedElement, x, session);
-                ret = 1;
-                CFSafeRelease(windowRef);
-            }
-            CFSafeRelease(processName);
+        if ([applicationForElement(focusedElement).bundleIdentifier isEqual:@"com.apple.Safari"]) {
+            AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef);
+            findTabGroup2(windowRef ?: focusedElement, x, session);
+            ret = 1;
+            CFSafeRelease(windowRef);
         }
         CFRelease(focusedElement);
     }
@@ -672,7 +640,6 @@ static BOOL isMouseOnEmptySpace(void) {
         CFSafeRelease(roleRef);
         CFSafeRelease(windowRef);
     }
-    [application release];
     CFSafeRelease(axui);
     return ret;
 }
@@ -689,7 +656,6 @@ static NSString* commandForGesture(NSString *gesture, int device) {
                                             gesture:gesture includeUnassigned:NO];
     NSString *ret = entry[@"Command"];
 
-    CFSafeRelease((CFStringRef)application);
     CFSafeRelease(axui);
 
     return ret;
@@ -889,26 +855,11 @@ static void doCommand(NSString *gesture, int device, unsigned generation) {
                 [keyUtil simulateKey:@"O" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
             } else if ([command isEqualToString:@"Save"]) {
                 [keyUtil simulateKey:@"S" ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:YES];
-            } else if ([command isEqualToString:@"Launch Finder"]) {
-                @autoreleasepool {
-                [[NSWorkspace sharedWorkspace] launchApplication:@"Finder"];
-                }
-            } else if ([command isEqualToString:@"Launch Browser"]) {
-                @autoreleasepool {
-                CFStringRef tmp = LSCopyDefaultHandlerForURLScheme(CFSTR("http"));
-                if (tmp) {
-                    NSString *defaultBrowser = (NSString*)tmp;
-                    if (![[NSWorkspace sharedWorkspace] launchAppWithBundleIdentifier:defaultBrowser
-                                                                              options:NSWorkspaceLaunchDefault
-                                                       additionalEventParamDescriptor:nil
-                                                                     launchIdentifier:NULL]) {
-                        [[NSWorkspace sharedWorkspace] launchApplication:@"Safari"];
-                    }
-                    CFRelease(tmp);
-                } else {
-                    [[NSWorkspace sharedWorkspace] launchApplication:@"Safari"];
-                }
-                }
+            } else if ([command isEqual:@"Launch Finder"] || [command isEqual:@"Launch Browser"] ||
+                       [command isEqual:@"Dashboard"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (enAll && generation == gestureGeneration) [JTApplicationLauncher launch:command];
+                });
             } else if ([command isEqualToString:@"Middle Click"]) {
                 CGEventRef eventRef;
 
@@ -936,10 +887,6 @@ static void doCommand(NSString *gesture, int device, unsigned generation) {
                 CoreDockSendNotification(@"com.apple.expose.awake");
             } else if ([command isEqualToString:@"Launchpad"]) {
                 CoreDockSendNotification(@"com.apple.launchpad.toggle");
-            } else if ([command isEqualToString:@"Dashboard"]) {
-                @autoreleasepool {
-                [[NSWorkspace sharedWorkspace] launchApplication:@"Dashboard"];
-                }
             } else if ([command isEqualToString:@"Left Click"]) {
                 CGEventRef eventRef;
 
@@ -1045,7 +992,6 @@ static void doCommand(NSString *gesture, int device, unsigned generation) {
         }
     }
 
-    CFSafeRelease((CFStringRef)application);
     CFSafeRelease(axui);
 }
 
@@ -1717,7 +1663,6 @@ static BOOL mouseIsOverBrowser(void) {
     CFTypeRef axui = axuiUnderMouse();
     NSString *application = nameOfAxui(axui);
     BOOL isBrowser = [application isEqualToString:@"Safari"] || [application isEqualToString:@"Firefox"];
-    [application release];
     CFSafeRelease(axui);
     return isBrowser;
 }

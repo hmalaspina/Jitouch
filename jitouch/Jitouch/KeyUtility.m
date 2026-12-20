@@ -8,9 +8,6 @@
 #import "KeyUtility.h"
 #import <Carbon/Carbon.h>
 
-// to suppress "'CGPostKeyboardEvent' is deprecated" warnings
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-
 @implementation KeyUtility
 
 static CGKeyCode layout[128];
@@ -102,10 +99,10 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
 - (void)simulateSpecialKey:(int)key {
     @autoreleasepool {
 
-    NSEvent *event = [NSEvent otherEventWithType:NSSystemDefined location:NSZeroPoint modifierFlags:0xa00 timestamp:0 windowNumber:0 context:NULL subtype:8 data1:(key << 16) | (0xa00) data2:-1];
+    NSEvent *event = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:0xa00 timestamp:0 windowNumber:0 context:NULL subtype:8 data1:(key << 16) | (0xa00) data2:-1];
     CGEventPost(kCGSessionEventTap, [event CGEvent]);
 
-    NSEvent *event2 = [NSEvent otherEventWithType:NSSystemDefined location:NSZeroPoint modifierFlags:0xb00 timestamp:0 windowNumber:0 context:NULL subtype:8 data1:(key << 16) | (0xb00) data2:-1];
+    NSEvent *event2 = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:0xb00 timestamp:0 windowNumber:0 context:NULL subtype:8 data1:(key << 16) | (0xb00) data2:-1];
     CGEventPost(kCGSessionEventTap, [event2 CGEvent]);
 
     }

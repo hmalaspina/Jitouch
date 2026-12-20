@@ -669,6 +669,13 @@ static void testWindows(void) {
     assert(!nameOfAxui(NULL));
     AXUIElementRef own = AXUIElementCreateApplication(getpid());
     assert(isOwnProcessElement(own));
+    assert(applicationForElement(own).processIdentifier == getpid());
+    assert(![JTApplicationLauncher candidatesForCommand:@"Unknown"].count);
+    NSURL *finder = [JTApplicationLauncher candidatesForCommand:@"Launch Finder"].firstObject;
+    assert(finder.isFileURL && [[[NSBundle bundleWithURL:finder] bundleIdentifier] isEqual:@"com.apple.finder"]);
+    NSArray *browsers = [JTApplicationLauncher candidatesForCommand:@"Launch Browser"];
+    assert(browsers.count > 0);
+    for (NSURL *browser in browsers) assert(browser.isFileURL);
     assert(!setWindowSize(own, 100, 100));
     AXUIElementRef equivalent = AXUIElementCreateApplication(getpid());
     AXUIElementRef other = AXUIElementCreateApplication(getppid());

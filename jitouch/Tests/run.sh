@@ -14,7 +14,7 @@ fi
 swiftc -swift-version 6 -parse-as-library -whole-module-optimization "${swift_flags[@]}" \
   -import-objc-header GestureDevice.h -module-name Jitouch -emit-objc-header-path "$work/Jitouch-Swift.h" \
   -emit-object ./*.swift -o "$work/Jitouch.o"
-clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch -Wno-deprecated-declarations -Wno-deprecated-implementations \
+clang "${flags[@]}" -I. -I"$work" -fmodules -include Jitouch_Prefix.pch \
   -DJITOUCH_PREFERENCES_DOMAIN="\"$domain\"" \
   "$work/Jitouch.o" -L"$(dirname "$(xcrun -f swiftc)")/../lib/swift/macosx" \
   -L"$(xcrun --show-sdk-path)/usr/lib/swift" \

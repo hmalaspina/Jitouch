@@ -20,10 +20,6 @@ CursorWindow *cursorWindow;
 
 #pragma mark - Menu
 
-- (BOOL)validateMenuItem:(NSMenuItem *)item {
-    return YES;
-}
-
 - (void)showIcon {
     theMenu = [[[NSMenu alloc] initWithTitle:@"Contextual Menu"] autorelease];
 
