@@ -225,7 +225,7 @@
 
 #pragma mark - Navigation
 
-// Keep the view-based source list separate from the cell-based gesture outlines.
+// Keep the view-based source list separate from the gesture outlines.
 @interface PrefsSidebarController : NSViewController <NSTableViewDataSource, NSTableViewDelegate>
 @property (nonatomic, assign) NSTabView *tabs;
 @end
@@ -299,16 +299,35 @@
 
 @end
 
-// AppKit centers the popup and checkbox cells, but top-aligns text by default.
-@interface PrefsGestureCell : NSTextFieldCell
+// Each device keeps its own menu of built-in actions and captured shortcuts.
+// Popups take a copy so selecting a command only changes that gesture.
+@interface PrefsCommandColumn : NSTableColumn
+@property (nonatomic, retain) NSMenu *commands;
 @end
 
-@implementation PrefsGestureCell
-- (void)drawInteriorWithFrame:(NSRect)frame inView:(NSView *)view {
-    CGFloat height = MIN(self.cellSize.height, NSHeight(frame));
-    frame.origin.y += floor((NSHeight(frame) - height) / 2);
-    frame.size.height = height;
-    [super drawInteriorWithFrame:frame inView:view];
+@implementation PrefsCommandColumn
+- (void)dealloc {
+    [_commands release];
+    [super dealloc];
+}
+@end
+
+@interface PrefsGestureRow : NSTableRowView
+@property (nonatomic) BOOL applicationRow;
+@end
+
+@implementation PrefsGestureRow
+- (void)drawBackgroundInRect:(NSRect)dirtyRect {
+    [super drawBackgroundInRect:dirtyRect];
+    if (self.applicationRow) {
+        [[NSColor.labelColor colorWithAlphaComponent:0.055] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0, 2) xRadius:10 yRadius:10] fill];
+    } else {
+        [NSColor.separatorColor setFill];
+        NSRectFillUsingOperation(NSMakeRect(14, NSMaxY(self.bounds) - 0.5,
+                                            MAX(0, NSWidth(self.bounds) - 28), 0.5),
+                                 NSCompositingOperationSourceOver);
+    }
 }
 @end
 
@@ -487,7 +506,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [self buildGeneralTab:generalView];
 
     // Device tabs (Phase B/C3): config trees fed by the Settings globals.
-    // Gesture rows are editable (Command popup, Enable checkbox).
+    // Gesture rows are editable (Command popup, Enable switch).
     // C4a/C4b/C5a/C5c: each tab also gets a bottom button bar with "+" (add
     // mapping), "−" (remove mapping/app rule), "+ App" (add application rule)
     // and "Defaults" (restore device defaults) buttons, tagged with their
@@ -656,8 +675,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 #pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
 
 // Adds a tab with an NSOutlineView (2 levels: applications -> gestures).
-// Gesture rows are editable (Command popup, Enable checkbox); app rows are
-// read-only indicators (per-row cell state in willDisplayCell:).
+// Application rows summarize how many of their gestures are active.
 // C4a/C4b/C5a/C5c: a bottom button bar is added under the outline ("+" adds
 // a mapping to the target app, "−" removes the selected mapping or app rule,
 // "+ App" adds an application rule, "Defaults" restores the device defaults).
@@ -685,26 +703,17 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     NSTableColumn *gestureCol = [[[NSTableColumn alloc] initWithIdentifier:@"Gesture"] autorelease];
     [[gestureCol headerCell] setStringValue:@"Gesture"];
-    PrefsGestureCell *gestureCell = [[[PrefsGestureCell alloc] initTextCell:@""] autorelease];
-    gestureCell.lineBreakMode = NSLineBreakByTruncatingTail;
-    [gestureCol setDataCell:gestureCell];
+    gestureCol.minWidth = 160;
     [gestureCol setWidth:190];
     [gestureCol setResizingMask:NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask];
     [gestureCol setEditable:NO]; // gesture names stay read-only
     [outline addTableColumn:gestureCol];
 
-    NSTableColumn *commandCol = [[[NSTableColumn alloc] initWithIdentifier:@"Command"] autorelease];
-    [[commandCol headerCell] setStringValue:@"Command"];
-    [commandCol setWidth:150];
-    [commandCol setResizingMask:NSTableColumnUserResizingMask];
-    // Popup listing the device's builtin commands + "-" (no command) at the
-    // end, like the prefpane's action button. NSPopUpButtonCell's objectValue
-    // is the selected item's INDEX (NSNumber), not its title: the data source
-    // converts Command <-> index (see objectValueForTableColumn: and
-    // outlineView:setObjectValue:forTableColumn:byItem:).
-    NSPopUpButtonCell *commandCell = [[[NSPopUpButtonCell alloc] initTextCell:@"" pullsDown:NO] autorelease];
-    [commandCell setControlSize:NSControlSizeSmall];
-    [commandCell setFont:[NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]]];
+    PrefsCommandColumn *commandCol = [[[PrefsCommandColumn alloc] initWithIdentifier:@"Command"] autorelease];
+    commandCol.title = @"Command";
+    commandCol.width = 164;
+    commandCol.minWidth = 110;
+    commandCol.resizingMask = NSTableColumnUserResizingMask;
     NSMenu *commandMenu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     for (NSString *title in [GestureCatalog commandsForDevice:device]) {
         if ([title isEqualToString:@"---"])
@@ -714,35 +723,26 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     }
     [commandMenu addItem:[NSMenuItem separatorItem]];
     [commandMenu addItemWithTitle:@"-" action:NULL keyEquivalent:@""];
-    // C6a: keyboard shortcut capture entry, handled in setObjectValue:.
-    // The menu tail is now: separator, "-", separator, "Shortcut…" — dynamic
-    // shortcut display items are inserted just before this tail (see
-    // objectValueForTableColumn:).
     [commandMenu addItem:[NSMenuItem separatorItem]];
     [commandMenu addItemWithTitle:@"Shortcut…" action:NULL keyEquivalent:@""];
-    [commandCell setMenu:commandMenu];
-    [commandCol setDataCell:commandCell];
-    [commandCol setEditable:YES];
+    commandCol.commands = commandMenu;
     [outline addTableColumn:commandCol];
 
     NSTableColumn *enableCol = [[[NSTableColumn alloc] initWithIdentifier:@"Enable"] autorelease];
-    [[enableCol headerCell] setStringValue:@"Enable"];
-    [enableCol setWidth:50];
-    [enableCol setMinWidth:40];
-    [enableCol setResizingMask:NSTableColumnUserResizingMask];
-    NSButtonCell *enableCell = [[[NSButtonCell alloc] init] autorelease];
-    [enableCell setButtonType:NSButtonTypeSwitch];
-    [enableCell setTitle:@""];
-    [enableCell setControlSize:NSControlSizeSmall];
-    [enableCell setAllowsMixedState:YES]; // app-level rows can show the mixed state
-    [enableCol setDataCell:enableCell];
-    [enableCol setEditable:YES];
+    enableCol.title = @"Enabled";
+    enableCol.headerCell.alignment = NSTextAlignmentCenter;
+    enableCol.width = 72;
+    enableCol.minWidth = 66;
+    enableCol.resizingMask = NSTableColumnUserResizingMask;
     [outline addTableColumn:enableCol];
 
     [outline setOutlineTableColumn:gestureCol];
-    [outline setDataSource:self];
     [outline setDelegate:self];
-    [outline setRowHeight:34];
+    [outline setDataSource:self];
+    outline.rowHeight = 42;
+    outline.indentationPerLevel = 18;
+    outline.intercellSpacing = NSMakeSize(8, 0);
+    outline.style = NSTableViewStyleFullWidth;
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
 
@@ -853,9 +853,13 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 }
 
 - (void)reloadDeviceOutlines {
-    [trackpadOutlineView reloadData];
-    [magicMouseOutlineView reloadData];
-    [recognitionOutlineView reloadData];
+    for (NSOutlineView *outline in @[trackpadOutlineView, magicMouseOutlineView, recognitionOutlineView]) {
+        PrefsCommandColumn *column = (id)[outline tableColumnWithIdentifier:@"Command"];
+        for (NSDictionary *app in [self commandsForOutlineView:outline])
+            for (NSDictionary *gesture in app[@"Gestures"])
+                [self rememberShortcut:gesture inMenu:column.commands];
+        [outline reloadData];
+    }
     [trackpadPlaceholder setHidden:([trackpadCommands count] > 0)];
     [magicMousePlaceholder setHidden:([magicMouseCommands count] > 0)];
     [recognitionPlaceholder setHidden:([recognitionCommands count] > 0)];
@@ -886,103 +890,125 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     return ([item objectForKey:@"Gestures"] != nil);
 }
 
-- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item {
-    NSString *identifier = [tableColumn identifier];
-    BOOL isApp = ([item objectForKey:@"Gestures"] != nil);
+#pragma mark - Gesture rows
 
-    if ([identifier isEqualToString:@"Gesture"]) {
-        return [item objectForKey:(isApp ? @"Application" : @"Gesture")];
-    } else if ([identifier isEqualToString:@"Command"]) {
-        // NSPopUpButtonCell's objectValue is the selected item's INDEX
-        // (NSNumber), not its title: returning the raw command string would
-        // make the popup select index 0 whatever the command.
-        if (isApp)
-            return nil; // blank popup, disabled in willDisplayCell:
-        NSMenu *menu = [[tableColumn dataCell] menu];
-        if (menu == nil)
-            return nil;
-        NSString *command = [item objectForKey:@"Command"];
-        // C6a: shortcut rows (IsAction == NO) display their capture string,
-        // which is not a builtin command. Make sure the menu has an item
-        // titled with it, inserted just before the trailing group
-        // (separator, "-", separator, "Shortcut…"). Dynamic items carry their
-        // combo in representedObject — both the marker distinguishing them
-        // from builtin items and the data re-applied when clicked (see
-        // setObjectValue:). Intra-session accumulation is accepted: the menu
-        // doubles as a clickable history of known combos.
-        NSNumber *isAction = [item objectForKey:@"IsAction"];
-        if (isAction != nil && ![isAction boolValue] && [command length] > 0 &&
-            [menu indexOfItemWithTitle:command] < 0) {
-            NSInteger insertIndex = [menu numberOfItems] - 4; // before the tail group
-            if (insertIndex < 0)
-                insertIndex = [menu numberOfItems];
-            [menu insertItemWithTitle:command action:NULL keyEquivalent:@"" atIndex:insertIndex];
-            // Marker + data for the safe-click path in setObjectValue:.
-            NSMutableDictionary *shortcutInfo = [NSMutableDictionary dictionaryWithObject:command forKey:@"Command"];
-            NSNumber *flags = [item objectForKey:@"ModifierFlags"];
-            NSNumber *keyCode = [item objectForKey:@"KeyCode"];
-            if (flags != nil)   [shortcutInfo setObject:flags forKey:@"ModifierFlags"];
-            if (keyCode != nil) [shortcutInfo setObject:keyCode forKey:@"KeyCode"];
-            [[menu itemAtIndex:insertIndex] setRepresentedObject:shortcutInfo];
-        }
-        NSInteger index = [command length] ? [menu indexOfItemWithTitle:command] : -1;
-        if (index < 0)
-            index = [menu indexOfItemWithTitle:@"-"]; // unset/unknown command -> "-" (prefpane behavior)
-        return (index >= 0) ? [NSNumber numberWithInteger:index] : nil;
-    } else if ([identifier isEqualToString:@"Enable"]) {
-        if (!isApp)
-            return [item objectForKey:@"Enable"];
-        // App level: aggregate the gestures' states (On / Off / Mixed),
-        // same logic as prefpane/TrackpadTab.m.
-        BOOL foundEnable = NO, foundDisable = NO;
-        for (NSDictionary *command in [item objectForKey:@"Gestures"]) {
-            if ([[command objectForKey:@"Enable"] intValue])
-                foundEnable = YES;
-            else
-                foundDisable = YES;
-            if (foundEnable && foundDisable) break;
-        }
-        if (foundEnable)
-            return [NSNumber numberWithInt:(foundDisable ? NSControlStateValueMixed : NSControlStateValueOn)];
-        return [NSNumber numberWithInt:NSControlStateValueOff];
+- (NSTableRowView *)outlineView:(NSOutlineView *)outline rowViewForItem:(id)item {
+    PrefsGestureRow *row = [outline makeViewWithIdentifier:@"MappingRow" owner:self];
+    if (!row) {
+        row = [[[PrefsGestureRow alloc] initWithFrame:NSZeroRect] autorelease];
+        row.identifier = @"MappingRow";
     }
-    return nil;
+    row.applicationRow = item[@"Gestures"] != nil;
+    return row;
 }
 
-#pragma mark - NSOutlineViewDelegate (per-row cell state)
+// The shortcuts remain available as choices for other gestures in this device.
+- (void)rememberShortcut:(NSDictionary *)item inMenu:(NSMenu *)menu {
+    NSString *title = item[@"Command"];
+    if (!item[@"IsAction"] || [item[@"IsAction"] boolValue] || !title.length ||
+        [menu indexOfItemWithTitle:title] >= 0)
+        return;
 
-- (void)outlineView:(NSOutlineView *)outlineView willDisplayCell:(NSCell *)cell forTableColumn:(NSTableColumn *)tableColumn item:(id)item {
-    NSString *identifier = [tableColumn identifier];
-    BOOL isApp = ([item objectForKey:@"Gestures"] != nil);
+    // Keep the trailing separators, unassigned command and capture action last.
+    NSMenuItem *entry = [menu insertItemWithTitle:title action:NULL keyEquivalent:@""
+                                         atIndex:menu.numberOfItems - 4];
+    entry.representedObject = @{@"Command": title, @"ModifierFlags": item[@"ModifierFlags"] ?: @0,
+                                @"KeyCode": item[@"KeyCode"] ?: @0};
+}
 
-    if ([identifier isEqualToString:@"Gesture"]) {
-        cell.font = [NSFont systemFontOfSize:13 weight:isApp ? NSFontWeightSemibold : NSFontWeightRegular];
-    } else if ([identifier isEqualToString:@"Command"]) {
-        [(NSPopUpButtonCell *)cell setTransparent:isApp];
-        // Editable popup on gesture rows; blank + disabled on app rows.
-        [cell setEnabled:!isApp];
-    } else if ([identifier isEqualToString:@"Enable"]) {
-        if (isApp) {
-            // Aggregate indicator (On / Off / Mixed), not editable. Re-apply
-            // the aggregated value here: the shared cell may still carry the
-            // previous row's allowsMixedState when the table sets objectValue.
-            [cell setEnabled:NO];
-            [cell setAllowsMixedState:YES];
-            [cell setObjectValue:[self outlineView:outlineView objectValueForTableColumn:tableColumn byItem:item]];
+// A cell wrapper lets AppKit resize columns without stretching the switch.
+- (NSView *)outlineView:(NSOutlineView *)outline viewForTableColumn:(NSTableColumn *)column item:(id)item {
+    NSArray *gestures = item[@"Gestures"];
+    BOOL isApp = gestures != nil;
+    BOOL isName = [column.identifier isEqualToString:@"Gesture"];
+    BOOL isCommand = [column.identifier isEqualToString:@"Command"];
+    if (isApp && isCommand) return nil;
+
+    NSString *identifier = isApp ? (isName ? @"AppName" : @"ActiveCount") : column.identifier;
+    NSTableCellView *cell = [outline makeViewWithIdentifier:identifier owner:self];
+    if (!cell) {
+        cell = [[[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, outline.rowHeight)] autorelease];
+        cell.identifier = identifier;
+        NSControl *control;
+        if (isName || isApp) {
+            NSTextField *label = [NSTextField wrappingLabelWithString:@""];
+            label.maximumNumberOfLines = isName ? 2 : 1;
+            label.selectable = NO;
+            label.font = isName ? [NSFont systemFontOfSize:13 weight:isApp ? NSFontWeightSemibold : NSFontWeightRegular]
+                                : [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
+            if (!isName) {
+                label.alignment = NSTextAlignmentCenter;
+                label.textColor = NSColor.secondaryLabelColor;
+            }
+            cell.textField = label;
+            control = label;
+        } else if (isCommand) {
+            NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO] autorelease];
+            popup.controlSize = NSControlSizeSmall;
+            popup.font = [NSFont systemFontOfSize:12];
+            popup.target = self;
+            popup.action = @selector(editMapping:);
+            control = popup;
         } else {
-            // Let the cell handle its own toggle on click: do NOT re-apply
-            // setObjectValue: here (it would fight the click); just enable it.
-            [cell setEnabled:YES];
-            [cell setAllowsMixedState:NO];
+            control = PrefsSwitch(0, 0, self, @selector(editMapping:));
+        }
+        control.tag = [self deviceForOutlineView:outline];
+        [cell addSubview:control];
+        control.translatesAutoresizingMaskIntoConstraints = NO;
+        [control.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor].active = YES;
+        if (isApp && isName) {
+            NSImageView *icon = [[[NSImageView alloc] initWithFrame:NSZeroRect] autorelease];
+            icon.translatesAutoresizingMaskIntoConstraints = NO;
+            icon.contentTintColor = NSColor.secondaryLabelColor;
+            [cell addSubview:icon];
+            cell.imageView = icon;
+            [NSLayoutConstraint activateConstraints:@[
+                [icon.widthAnchor constraintEqualToConstant:18],
+                [icon.heightAnchor constraintEqualToConstant:18],
+                [icon.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+                [icon.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
+                [control.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:7],
+                [control.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor]
+            ]];
+        } else if (isName || isCommand || isApp) {
+            [control.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor].active = YES;
+            [control.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor].active = YES;
+        } else {
+            [control.centerXAnchor constraintEqualToAnchor:cell.centerXAnchor].active = YES;
         }
     }
-}
 
-- (BOOL)outlineView:(NSOutlineView *)outlineView shouldEditTableColumn:(NSTableColumn *)tableColumn item:(id)item {
-    // App-level rows are read-only indicators; the Gesture column never edits.
-    if ([item objectForKey:@"Gestures"] != nil)
-        return NO;
-    return ![[tableColumn identifier] isEqualToString:@"Gesture"];
+    NSString *gesture = item[@"Gesture"];
+    if (isName) {
+        cell.textField.stringValue = (isApp ? item[@"Application"] : gesture) ?: @"";
+        cell.toolTip = cell.textField.stringValue;
+        cell.textField.textColor = (isApp || [item[@"Enable"] boolValue]) ? NSColor.labelColor : NSColor.secondaryLabelColor;
+        if (isApp) {
+            NSString *path = item[@"Path"];
+            cell.imageView.image = path.length ? [NSWorkspace.sharedWorkspace iconForFile:path]
+                : [NSImage imageWithSystemSymbolName:@"square.grid.2x2.fill" accessibilityDescription:nil];
+        }
+    } else if (isApp) {
+        NSUInteger active = 0;
+        for (NSDictionary *entry in gestures)
+            if ([entry[@"Enable"] boolValue]) active++;
+        cell.textField.stringValue = [NSString stringWithFormat:@"%lu / %lu", (unsigned long)active, (unsigned long)gestures.count];
+        cell.toolTip = @"Enabled gestures / total gestures";
+    } else if (isCommand) {
+        NSPopUpButton *popup = cell.subviews.firstObject;
+        NSMenu *menu = [(PrefsCommandColumn *)column commands];
+        if (popup.numberOfItems != menu.numberOfItems)
+            popup.menu = [[menu copy] autorelease];
+        NSString *title = item[@"Command"];
+        [popup selectItemWithTitle:(title && [menu itemWithTitle:title]) ? title : @"-"];
+        popup.accessibilityLabel = [NSString stringWithFormat:@"Command for %@", gesture];
+        popup.toolTip = popup.titleOfSelectedItem;
+    } else {
+        NSSwitch *toggle = cell.subviews.firstObject;
+        toggle.state = [item[@"Enable"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+        toggle.accessibilityLabel = [NSString stringWithFormat:@"Enable %@", gesture];
+    }
+    return cell;
 }
 
 // C4a/C4b: keep the "+"/"−" buttons in sync with the selection of each tab.
@@ -1046,56 +1072,30 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                                                        error:NULL];
 }
 
-- (void)outlineView:(NSOutlineView *)outlineView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn byItem:(id)item {
-    // App-level rows are read-only indicators.
-    if (item == nil || [item objectForKey:@"Gestures"] != nil)
-        return;
+- (void)editMapping:(NSControl *)sender {
+    // Resolve the current row on click. Views can be reused after scrolling,
+    // reordering or expanding applications, independently of the selection.
+    int device = (int)sender.tag;
+    NSOutlineView *outlineView = [self outlineViewForDevice:device];
+    NSInteger row = [outlineView rowForView:sender];
+    if (!outlineView || row < 0) return;
+    NSDictionary *item = [outlineView itemAtRow:row];
+    if (!item || item[@"Gestures"]) return;
 
-    NSString *identifier = [tableColumn identifier];
-    BOOL isCommand = [identifier isEqualToString:@"Command"];
-    BOOL isEnable = [identifier isEqualToString:@"Enable"];
-    if (!isCommand && !isEnable)
-        return;
-
-    int device = [self deviceForOutlineView:outlineView];
     NSString *prefsKey = [self prefsKeyForDevice:device];
     NSArray *commands = [self commandsForOutlineView:outlineView];
-    if (prefsKey == nil || commands == nil)
-        return;
-
-    // Resolve the new value.
-    id newValue = object;
-    // C6a: set when the user picked "Shortcut…" and the capture panel saved.
+    BOOL isCommand = [sender isKindOfClass:[NSPopUpButton class]];
+    id newValue = nil;
     BOOL wantsShortcut = NO;
     NSString *shortcutDisplay = nil;
     NSUInteger shortcutFlags = 0;
     unsigned short shortcutKeyCode = 0;
     if (isCommand) {
-        // The popup cell reports the selected item's INDEX (NSNumber);
-        // map it back to the command title through the column's menu.
-        NSString *title = nil;
-        NSDictionary *shortcutInfo = nil;
-        if ([object isKindOfClass:[NSNumber class]]) {
-            NSMenu *menu = [[tableColumn dataCell] menu];
-            NSInteger index = [object integerValue];
-            if (index >= 0 && index < [menu numberOfItems]) {
-                NSMenuItem *menuItem = [menu itemAtIndex:index];
-                if (![menuItem isSeparatorItem]) {
-                    title = [menuItem title];
-                    // C6a fix: dynamic shortcut items carry their combo in
-                    // representedObject (marker + data).
-                    if ([[menuItem representedObject] isKindOfClass:[NSDictionary class]])
-                        shortcutInfo = [menuItem representedObject];
-                }
-            }
-        } else if ([object isKindOfClass:[NSString class]]) {
-            title = object;
-        }
-        if (title == nil)
-            return; // unresolvable selection: ignore the edit
-        if ([title length] == 0)
-            title = @"-";
-        newValue = title;
+        NSMenuItem *selected = [(NSPopUpButton *)sender selectedItem];
+        if (!selected || selected.isSeparatorItem) return;
+        NSString *title = selected.title;
+        NSDictionary *shortcutInfo = selected.representedObject;
+        newValue = title.length ? title : @"-";
         // C6a fix: clicking a dynamic shortcut item re-applies its combo as a
         // REAL shortcut (IsAction=NO + flags + keyCode) instead of storing a
         // broken action — the menu doubles as a clickable history of known
@@ -1106,13 +1106,11 @@ static NSString *PrefsAppDisplayName(NSString *path) {
             shortcutFlags = [[shortcutInfo objectForKey:@"ModifierFlags"] unsignedIntegerValue];
             shortcutKeyCode = [[shortcutInfo objectForKey:@"KeyCode"] unsignedShortValue];
         } else if ([title isEqualToString:@"Shortcut…"]) {
-            // C6a: "Shortcut…" opens the capture panel instead of storing a
-            // command string. On cancel, reloadData resets the popup display
-            // (which currently shows "Shortcut…") and nothing is stored.
-            NSDictionary *capture = [self runShortcutCapturePanelForGestureName:[item objectForKey:@"Gesture"]];
+            NSDictionary *capture = [self runShortcutCapturePanelForGestureName:item[@"Gesture"]];
             if (capture == nil) {
-                [outlineView reloadData];
-                [self expandDeviceOutlines]; // keep the visual state stable, like every other reload here
+                NSPopUpButton *popup = (NSPopUpButton *)sender;
+                NSString *previous = item[@"Command"];
+                [popup selectItemWithTitle:(previous && [popup itemWithTitle:previous]) ? previous : @"-"];
                 return;
             }
             wantsShortcut = YES;
@@ -1120,8 +1118,8 @@ static NSString *PrefsAppDisplayName(NSString *path) {
             shortcutFlags = [[capture objectForKey:@"ModifierFlags"] unsignedIntegerValue];
             shortcutKeyCode = [[capture objectForKey:@"KeyCode"] unsignedShortValue];
         }
-    } else if (![object isKindOfClass:[NSNumber class]]) {
-        return;
+    } else {
+        newValue = @([(NSSwitch *)sender state] == NSControlStateValueOn);
     }
 
     // Locate the edited gesture in the tree.
@@ -1169,9 +1167,24 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     // it re-reads the plist through the cfprefsd cache (stale data).
     [Settings loadSettings2:settings];
 
+    // Edits replace every dictionary. Restore disclosure and selection by
+    // position because changing a value does not change the tree structure.
+    NSMutableIndexSet *expanded = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < commands.count; i++)
+        if ([outlineView isItemExpanded:commands[i]]) [expanded addIndex:i];
+    NSIndexSet *selection = [[outlineView.selectedRowIndexes copy] autorelease];
+    NSPoint origin = outlineView.visibleRect.origin;
+    if (wantsShortcut) {
+        PrefsCommandColumn *column = (id)[outlineView tableColumnWithIdentifier:@"Command"];
+        [self rememberShortcut:newGesture inMenu:column.commands];
+    }
     [outlineView reloadData];
-    [self expandDeviceOutlines];
-    [self updateMappingButtons]; // C4a/C4b: keep the button states in sync
+    [expanded enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        [outlineView expandItem:newCommands[index]];
+    }];
+    [outlineView selectRowIndexes:selection byExtendingSelection:NO];
+    [outlineView scrollPoint:origin];
+    [self updateMappingButtons];
 }
 
 #pragma mark - Mapping buttons state (C4a/C4b/C5b)
