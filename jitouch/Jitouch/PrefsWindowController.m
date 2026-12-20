@@ -76,7 +76,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 #pragma mark - Window / UI construction (programmatic, no XIB)
 
 - (void)loadWindow {
-    NSRect contentRect = NSMakeRect(0, 0, 780, 360);
+    NSRect contentRect = NSMakeRect(0, 0, 780, 520);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect
                                                   styleMask:(NSWindowStyleMaskTitled |
                                                              NSWindowStyleMaskClosable |
@@ -85,7 +85,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
     [window setTitle:@"Jitouch Preferences"];
-    [window setMinSize:NSMakeSize(640, 360)];
+    [window setMinSize:NSMakeSize(640, 460)];
     [window setReleasedWhenClosed:NO]; // singleton: window stays alive when closed
     [window center];
     [self setWindow:window];
@@ -102,6 +102,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     NSTabViewItem *generalItem = [[[NSTabViewItem alloc] initWithIdentifier:@"General"] autorelease];
     [generalItem setLabel:@"General"];
     NSView *generalView = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
+    [generalView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; // remplit l'onglet
     [generalItem setView:generalView];
     [mainTabView addTabViewItem:generalItem];
 
@@ -117,8 +118,18 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
 }
 
 - (void)buildGeneralTab:(NSView *)view {
+    // Fixed-size design container (440x300), centered in the tab via flexible
+    // margins on all 4 sides: the control block stays centered when the
+    // window grows instead of sticking to the bottom-left corner.
+    NSView *container = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 300)] autorelease];
+    NSRect bounds = [view bounds];
+    [container setFrameOrigin:NSMakePoint(floor((bounds.size.width - 440) / 2.0),
+                                          floor((bounds.size.height - 300) / 2.0))];
+    [container setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin];
+    [view addSubview:container];
+
     // Enable (segmented Off/On) — prefpane scAll
-    [view addSubview:PrefsLabel(@"Enable:", NSMakeRect(20, 258, 130, 22))];
+    [container addSubview:PrefsLabel(@"Enable:", NSMakeRect(20, 258, 130, 22))];
     scAll = [[[NSSegmentedControl alloc] initWithFrame:NSMakeRect(160, 256, 90, 24)] autorelease];
     [scAll setSegmentCount:2];
     [scAll setLabel:@"Off" forSegment:0];
@@ -126,38 +137,38 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [scAll setTrackingMode:NSSegmentSwitchTrackingSelectOne];
     [scAll setTarget:self];
     [scAll setAction:@selector(change:)];
-    [view addSubview:scAll];
+    [container addSubview:scAll];
 
     // Show menu bar icon — prefpane cbShowIcon
     cbShowIcon = PrefsCheckbox(@"Show menu bar icon", NSMakeRect(20, 218, 400, 22), self, @selector(change:));
-    [view addSubview:cbShowIcon];
+    [container addSubview:cbShowIcon];
 
     // Click speed — prefpane sdClickSpeed (slider = 0.5 - clickSpeed)
-    [view addSubview:PrefsLabel(@"Click speed:", NSMakeRect(20, 180, 130, 22))];
+    [container addSubview:PrefsLabel(@"Click speed:", NSMakeRect(20, 180, 130, 22))];
     sdClickSpeed = PrefsSlider(NSMakeRect(160, 178, 200, 25),
                                kClickSpeedSliderMin, kClickSpeedSliderMax, 11, self, @selector(change:));
     [sdClickSpeed setAllowsTickMarkValuesOnly:YES];
-    [view addSubview:sdClickSpeed];
+    [container addSubview:sdClickSpeed];
 
     // Sensitivity — prefpane sdSensitivity (slider = stvt, direct)
-    [view addSubview:PrefsLabel(@"Sensitivity:", NSMakeRect(20, 142, 130, 22))];
+    [container addSubview:PrefsLabel(@"Sensitivity:", NSMakeRect(20, 142, 130, 22))];
     sdSensitivity = PrefsSlider(NSMakeRect(160, 140, 200, 25),
                                 kSensitivitySliderMin, kSensitivitySliderMax, 10, self, @selector(change:));
     [sdSensitivity setAllowsTickMarkValuesOnly:YES];
-    [view addSubview:sdSensitivity];
+    [container addSubview:sdSensitivity];
 
     // Character recognition (trackpad) — prefpane cbTrackpad
     cbCharRegTP = PrefsCheckbox(@"Character recognition (trackpad)", NSMakeRect(20, 102, 400, 22), self, @selector(change:));
-    [view addSubview:cbCharRegTP];
+    [container addSubview:cbCharRegTP];
 
     // Finger spacing (index-ring distance) — prefpane indexRing
-    [view addSubview:PrefsLabel(@"Finger spacing:", NSMakeRect(20, 64, 130, 22))];
+    [container addSubview:PrefsLabel(@"Finger spacing:", NSMakeRect(20, 64, 130, 22))];
     sdFingerSpacing = PrefsSlider(NSMakeRect(160, 62, 200, 25),
                                   kFingerSpacingSliderMin, kFingerSpacingSliderMax, 0, self, @selector(change:));
-    [view addSubview:sdFingerSpacing];
+    [container addSubview:sdFingerSpacing];
 
     // Log level — prefpane loggingMode (tags -1, 0, 1, 2, 3)
-    [view addSubview:PrefsLabel(@"Log level:", NSMakeRect(20, 24, 130, 22))];
+    [container addSubview:PrefsLabel(@"Log level:", NSMakeRect(20, 24, 130, 22))];
     loggingMode = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(160, 22, 130, 26) pullsDown:NO] autorelease];
     [loggingMode addItemsWithTitles:@[@"Error", @"Default", @"Info", @"Debug", @"Trace"]];
     [[loggingMode itemAtIndex:0] setTag:-1];
@@ -167,7 +178,7 @@ static NSSlider *PrefsSlider(NSRect frame, float minValue, float maxValue, int t
     [[loggingMode itemAtIndex:4] setTag:3];
     [loggingMode setTarget:self];
     [loggingMode setAction:@selector(change:)];
-    [view addSubview:loggingMode];
+    [container addSubview:loggingMode];
 }
 
 #pragma mark - Device tabs (Phase B/C3): config trees, editable gesture rows
