@@ -10,6 +10,10 @@
 //  The window itself is intentionally not released: long-lived singleton,
 //  a small leak is preferred over an over-release crash.
 //
+//  UI-1: System Settings-style shell — fixed-width icon sidebar on the left,
+//  mainTabView kept as the section container with its tab bar hidden
+//  (NSNoTabsBezelBorder); navigation is done through the sidebar only.
+//
 
 #import "PrefsWindowController.h"
 #import "Settings.h"
@@ -31,6 +35,15 @@
 // "−" remove mapping).
 #define kDeviceBarHeight 32.0f
 #define kDeviceBarGap    8.0f
+// UI-1: sidebar shell metrics (System Settings style).
+#define kSidebarWidth          200.0f
+#define kSidebarRowHeight      32.0f
+#define kSidebarRowSpacing     6.0f
+#define kSidebarSideInset      10.0f
+#define kSidebarTopInset       16.0f
+#define kSidebarCornerRadius   6.0f
+// Selected sidebar row background: systemGray with alpha (System Settings).
+#define kSidebarSelectionAlpha 0.2f
 
 #pragma mark - Shortcut capture field (C6a, private to this file)
 
@@ -284,7 +297,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
                                                              NSWindowStyleMaskResizable)
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
-    [window setTitle:@"Jitouch Preferences"];
+    [window setTitle:@"Jitouch"]; // UI-1: modern shell title
     [window setMinSize:NSMakeSize(640, 460)];
     [window setReleasedWhenClosed:NO]; // singleton: window stays alive when closed
     [window center];
@@ -292,12 +305,29 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     // Intentionally not released (MRC singleton, see header note).
 
     NSView *contentView = [window contentView];
+    NSRect bounds = [contentView bounds];
 
-    // Tab view — extensible: more tabs can be added in Phase B.
-    mainTabView = [[[NSTabView alloc] initWithFrame:NSInsetRect([contentView bounds], 10, 10)] autorelease];
+    // UI-1: System Settings-style shell — two horizontal zones. Fixed-width
+    // sidebar on the left (full height), content area on the right taking
+    // every remaining pixel. Plain autoresizing, no NSSplitView: the sidebar
+    // keeps its width when the window resizes while the content area grows
+    // and shrinks in both directions (kept flexible for the UI-2 restyle of
+    // the section contents).
+    sidebarView = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSidebarWidth, bounds.size.height)] autorelease];
+    [sidebarView setAutoresizingMask:NSViewHeightSizable]; // fixed width, full height
+    [contentView addSubview:sidebarView];
+
+    NSView *contentArea = [[[NSView alloc] initWithFrame:NSMakeRect(kSidebarWidth, 0, bounds.size.width - kSidebarWidth, bounds.size.height)] autorelease];
+    [contentArea setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [contentView addSubview:contentArea];
+
+    // Tab view — still the section container (extensible: more tabs can be
+    // added in Phase B), but the tab bar is hidden (NSNoTabsBezelBorder):
+    // navigation happens through the sidebar only.
+    mainTabView = [[[NSTabView alloc] initWithFrame:NSInsetRect([contentArea bounds], 10, 10)] autorelease];
     [mainTabView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [mainTabView setTabViewType:NSTopTabsBezelBorder];
-    [contentView addSubview:mainTabView];
+    [mainTabView setTabViewType:NSNoTabsBezelBorder];
+    [contentArea addSubview:mainTabView];
 
     NSTabViewItem *generalItem = [[[NSTabViewItem alloc] initWithIdentifier:@"General"] autorelease];
     [generalItem setLabel:@"General"];
@@ -318,7 +348,94 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     magicMouseOutlineView = [self addDeviceTabWithLabel:@"Magic Mouse" device:MAGICMOUSE placeholder:&magicMousePlaceholder addButton:&magicMouseAddButton removeButton:&magicMouseRemoveButton addAppButton:&magicMouseAddAppButton defaultsButton:&magicMouseDefaultsButton];
     recognitionOutlineView = [self addDeviceTabWithLabel:@"Recognition" device:CHARRECOGNITION placeholder:&recognitionPlaceholder addButton:&recognitionAddButton removeButton:&recognitionRemoveButton addAppButton:&recognitionAddAppButton defaultsButton:&recognitionDefaultsButton];
 
+    // UI-1: sidebar rows, then the initial selection (General).
+    [self buildSidebar];
+    [mainTabView selectTabViewItemAtIndex:0];
+    [self updateSidebarSelection];
+
     [self syncUIFromSettings];
+}
+
+#pragma mark - Sidebar shell (UI-1)
+
+// Creates one sidebar row: a borderless button whose template SF Symbol image
+// hugs the left of its title (imageHugsTitle + left cell alignment position
+// the image+title unit against the left edge, System Settings style). The row
+// is tagged with its tab index so a single action (sidebarSectionClicked:)
+// serves all rows; the rounded selection background is drawn through the
+// button's layer (see updateSidebarSelection). Rows are glued to the sidebar
+// top (flexible bottom margin) so they stay put when the window height
+// changes. Symbol names were validated on this system: "trackpad" does not
+// resolve, so the Trackpad row uses "rectangle.and.hand.point.up.left" (a
+// hand pointing at a rectangle, the closest match to the System Settings
+// Trackpad icon; "hand.point.up.left" is a valid simpler alternative). A nil
+// image is skipped defensively so a bad name can never silently degrade a
+// row. Returns the button (autoreleased; owned by the sidebar hierarchy).
+- (NSButton *)sidebarButtonWithTitle:(NSString *)title symbolName:(NSString *)symbolName index:(NSInteger)index {
+    CGFloat y = [sidebarView bounds].size.height - kSidebarTopInset - kSidebarRowHeight
+                - index * (kSidebarRowHeight + kSidebarRowSpacing);
+    NSRect frame = NSMakeRect(kSidebarSideInset, y,
+                              [sidebarView bounds].size.width - 2 * kSidebarSideInset,
+                              kSidebarRowHeight);
+    NSButton *button = [[[NSButton alloc] initWithFrame:frame] autorelease];
+    [button setButtonType:NSButtonTypeMomentaryPushIn]; // holds no state: the selection is managed in updateSidebarSelection
+    [button setBordered:NO];
+    [button setTitle:title];
+    [button setImagePosition:NSImageLeft];
+    [button setImageHugsTitle:YES]; // icon directly adjacent to the title, laid out as one unit
+    [[button cell] setAlignment:NSTextAlignmentLeft]; // unit hugging the left edge
+    [button setTag:index];
+    [button setTarget:self];
+    [button setAction:@selector(sidebarSectionClicked:)];
+    [button setRefusesFirstResponder:YES]; // no focus ring on click, like System Settings rows
+    [button setWantsLayer:YES];
+    [[button layer] setCornerRadius:kSidebarCornerRadius];
+    [button setAutoresizingMask:NSViewMinYMargin]; // glued to the sidebar top
+    NSImage *image = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    if (image != nil) {
+        [image setTemplate:YES]; // let the cell tint the icon with the button state
+        [button setImage:image];
+    }
+    [sidebarView addSubview:button];
+    return button;
+}
+
+// UI-1: builds the four sidebar section rows, in tab order.
+- (void)buildSidebar {
+    sidebarGeneralButton     = [self sidebarButtonWithTitle:@"General"     symbolName:@"gearshape"                         index:0];
+    sidebarTrackpadButton    = [self sidebarButtonWithTitle:@"Trackpad"    symbolName:@"rectangle.and.hand.point.up.left" index:1];
+    sidebarMagicMouseButton  = [self sidebarButtonWithTitle:@"Magic Mouse" symbolName:@"magicmouse"                        index:2];
+    sidebarRecognitionButton = [self sidebarButtonWithTitle:@"Recognition" symbolName:@"character"                         index:3];
+}
+
+// The four sidebar row buttons, in tab order. Only called once buildSidebar
+// has created all four (a nil entry would raise).
+- (NSArray *)sidebarButtons {
+    return @[sidebarGeneralButton, sidebarTrackpadButton, sidebarMagicMouseButton, sidebarRecognitionButton];
+}
+
+// UI-1: sidebar row click -> select the matching tab (the tab bar is hidden,
+// the sidebar is the ONLY navigation) and refresh the row backgrounds.
+- (IBAction)sidebarSectionClicked:(id)sender {
+    NSInteger index = [sender tag];
+    if (index < 0 || index >= [mainTabView numberOfTabViewItems])
+        return;
+    [mainTabView selectTabViewItemAtIndex:index];
+    [self updateSidebarSelection];
+}
+
+// Highlights the row matching the tab view's current selection: rounded
+// systemGray background on the selected row, transparent on the others
+// (System Settings style). Called on row clicks and from showWindow: so the
+// sidebar stays synced with the current tab when the window opens.
+- (void)updateSidebarSelection {
+    NSTabViewItem *selectedItem = [mainTabView selectedTabViewItem];
+    NSInteger selectedIndex = (selectedItem != nil) ? [mainTabView indexOfTabViewItem:selectedItem] : NSNotFound;
+    NSColor *selectedColor = [[NSColor systemGrayColor] colorWithAlphaComponent:kSidebarSelectionAlpha];
+    for (NSButton *button in [self sidebarButtons]) {
+        BOOL isSelected = ([button tag] == selectedIndex);
+        [[button layer] setBackgroundColor:(isSelected ? selectedColor : [NSColor clearColor]).CGColor];
+    }
 }
 
 - (void)buildGeneralTab:(NSView *)view {
@@ -468,7 +585,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     [outline setOutlineTableColumn:gestureCol];
     [outline setDataSource:self];
     [outline setDelegate:self];
-    [outline setRowHeight:20.0]; // room for the small popup/checkbox cells
+    [outline setRowHeight:26.0]; // UI-1: taller rows so the lists breathe; cells stay vertically centered (default NSCell behavior)
     [scroll setDocumentView:outline];
     [view addSubview:scroll];
 
@@ -1711,6 +1828,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSWindow *window = [self window];
     [self syncUIFromSettings];        // pick up changes possibly made via the prefpane
     [self reloadDeviceOutlines];      // refresh the read-only config trees (C2)
+    [self updateSidebarSelection];    // UI-1: sync the sidebar row with the current tab
     [window makeKeyAndOrderFront:sender];
     [NSApp activateIgnoringOtherApps:YES];
     // Expand after the window is visible & laid out (async pour fiabiliser le rendu).

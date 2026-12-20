@@ -4,6 +4,8 @@
 //
 //  In-app preferences window (Phase A).
 //  UI is built programmatically (no XIB) and replicates the prefpane mappings.
+//  UI-1: System Settings-style shell (icon sidebar + hidden tab bar); the
+//  section contents themselves are unchanged (their restyle is UI-2).
 //
 
 #import <Cocoa/Cocoa.h>
@@ -12,6 +14,17 @@
 
 @interface PrefsWindowController : NSWindowController <NSOutlineViewDataSource, NSOutlineViewDelegate, NSWindowDelegate, NSOpenSavePanelDelegate> {
     NSTabView *mainTabView;
+
+    // UI-1: sidebar shell (System Settings-style navigation). Fixed-width
+    // sidebar on the left of the content area; one borderless button per
+    // section, tagged with its tab index (0 = General). The selected row's
+    // rounded gray background is drawn through the button's layer.
+    // Not retained (MRC): views are owned by the view hierarchy.
+    NSView *sidebarView;
+    NSButton *sidebarGeneralButton;
+    NSButton *sidebarTrackpadButton;
+    NSButton *sidebarMagicMouseButton;
+    NSButton *sidebarRecognitionButton;
 
     // General tab controls
     NSSegmentedControl *scAll;
