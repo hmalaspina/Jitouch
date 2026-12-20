@@ -13,8 +13,7 @@
 }
 
 - (void)simulateKeyCode:(CGKeyCode)code ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd;
-// C6a: physical-key variant — posts the RAW key code without the a[] layout
-// remap, so captured shortcuts reproduce the physical keys pressed.
+// Captured shortcuts bypass layout remapping to reproduce the physical keys pressed.
 - (void)simulatePhysicalKeyCode:(CGKeyCode)code ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd;
 - (void)simulateKey:(NSString *)key ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd;
 - (void)simulateSpecialKey:(int)key;

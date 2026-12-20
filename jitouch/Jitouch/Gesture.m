@@ -559,16 +559,16 @@ static CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
             CFRelease(focusedElement);
         } else {
             CFRelease(tmp);
-            if (AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef) != kAXErrorSuccess) {
+            if (AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef) != kAXErrorSuccess || !windowRef) {
                 windowRef = focusedElement;
+            } else {
+                CFRelease(focusedElement);
             }
             AXUIElementPerformAction(windowRef, kAXRaiseAction);
             if (AXUIElementGetPid(windowRef, &theTgtAppPID) == kAXErrorSuccess &&
                 GetProcessForPID(theTgtAppPID, &theTgtAppPSN) == noErr &&
                 SetFrontProcessWithOptions(&theTgtAppPSN, kSetFrontProcessFrontWindowOnly) == noErr) {
             }
-            if (windowRef != focusedElement)
-                CFRelease(focusedElement);
             return windowRef;
         }
     }
@@ -637,12 +637,10 @@ static int selectSafariTab() {
             CopyProcessName(&theTgtAppPSN, &processName);
             if (processName && CFStringCompare(processName, CFSTR("Safari"), 0) == kCFCompareEqualTo) {
 
-                if (focusedElement && AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef) != kAXErrorSuccess)
-                    windowRef = focusedElement;
-                findTabGroup2(windowRef, x, y);
+                AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, &windowRef);
+                findTabGroup2(windowRef ?: focusedElement, x, y);
                 ret = 1;
-                if (windowRef != focusedElement)
-                    CFSafeRelease(windowRef);
+                CFSafeRelease(windowRef);
             }
             CFSafeRelease(processName);
         }
@@ -675,8 +673,8 @@ static BOOL isMouseOnEmptySpace() {
         }
         CFSafeRelease(roleRef);
         CFSafeRelease(windowRef);
-        [application release];
     }
+    [application release];
     CFSafeRelease(axui);
     return ret;
 }
@@ -1693,6 +1691,15 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
 }
 
 
+static BOOL mouseIsOverBrowser(void) {
+    CFTypeRef axui = axuiUnderMouse();
+    NSString *application = nameOfAxui(axui);
+    BOOL isBrowser = [application isEqualToString:@"Safari"] || [application isEqualToString:@"Firefox"];
+    [application release];
+    CFSafeRelease(axui);
+    return isBrowser;
+}
+
 static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers) {
     static float startx[3], starty[3];
     static int lastNFingers;
@@ -1761,9 +1768,7 @@ static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers) {
                 // TODO: should check if the ACTIVE app is Safari or Firefox and,
                 // if so, check if the mouse cursor is on its active WINDOW
                 // that is, is it able to receive multi-touch events?
-                CFTypeRef axui = axuiUnderMouse();
-                NSString *application = nameOfAxui(axui);
-                if (![application isEqualToString:@"Safari"] && ![application isEqualToString:@"Firefox"]) {
+                if (!mouseIsOverBrowser()) {
                     dispatchCommand(@"Three-Swipe-Left", TRACKPAD);
                     for (int i = 0; i < nFingers; i++) {
                         startx[i] = data[i].px;
@@ -1774,9 +1779,7 @@ static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers) {
         } else if (moveRight == 3 && type != 4) {
             if (sumx > 0.30) {
                 type = 4;
-                CFTypeRef axui = axuiUnderMouse();
-                NSString *application = nameOfAxui(axui);
-                if (![application isEqualToString:@"Safari"] && ![application isEqualToString:@"Firefox"]) {
+                if (!mouseIsOverBrowser()) {
                     dispatchCommand(@"Three-Swipe-Right", TRACKPAD);
                     for (int i = 0; i < nFingers; i++) {
                         startx[i] = data[i].px;
@@ -2007,33 +2010,29 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
     static double sttime;
     static int step = 0;
     static float midY;
-    float x[2] = {data[0].px, data[1].px};
     static int startAlready = 0;
     static int shouldCheck = 1, chk[2];
-    if (enHanded) {
-        x[0] = 1 - x[0];
-        x[1] = 1 - x[1];
+    if (nFingers != 2) {
+        step = 0;
+        autoScrollFlag = 0;
+        shouldCheck = 1;
+        return;
     }
 
     if (step == 0) {
-        if (nFingers == 2) {
-            if (((x[0] < x[1]) ? x[0] : x[1]) < 0.08 || ((x[0] > x[1]) ? x[0] : x[1]) > 0.92) {
-                if (shouldCheck) {
-                    chk[0] = [commandForGesture(@"Left-Side Scroll", TRACKPAD) isEqualToString:@"Auto Scroll"];
-                    chk[1] = [commandForGesture(@"Right-Side Scroll", TRACKPAD) isEqualToString:@"Auto Scroll"];
-                    shouldCheck = 0;
-                }
-                if (
-                   (chk[0] && ((x[0] < x[1]) ? x[0] : x[1]) < 0.08) ||
-                   (chk[1] && ((x[0] > x[1]) ? x[0] : x[1]) > 0.92)
-                   ) {
-                    step = 1;
-                    startAlready = 0;
-                    midY = (data[0].py + data[1].py) / 2;
-                }
-            }
-        } else if (nFingers == 1) {
-            shouldCheck = 1;
+        float x0 = enHanded ? 1 - data[0].px : data[0].px;
+        float x1 = enHanded ? 1 - data[1].px : data[1].px;
+        BOOL left = MIN(x0, x1) < 0.08;
+        BOOL right = MAX(x0, x1) > 0.92;
+        if ((left || right) && shouldCheck) {
+            chk[0] = [commandForGesture(@"Left-Side Scroll", TRACKPAD) isEqualToString:@"Auto Scroll"];
+            chk[1] = [commandForGesture(@"Right-Side Scroll", TRACKPAD) isEqualToString:@"Auto Scroll"];
+            shouldCheck = 0;
+        }
+        if ((left && chk[0]) || (right && chk[1])) {
+            step = 1;
+            startAlready = 0;
+            midY = (data[0].py + data[1].py) / 2;
         }
     } else if (step == 1) {
         if (timestamp > sttime) {
@@ -2053,21 +2052,20 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
             }
             sttime = timestamp + 0.01;
         }
-        if (nFingers != 2) {
-            step = 0;
-            autoScrollFlag = 0;
-        }
     }
 }
 
 
 static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame);
 static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
+    if (!enAll || !enTPAll || nFingers < 0 || (nFingers && !data)) return 0;
     // Multiple devices of one family share the recognizer state machines.
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     @autoreleasepool {
         os_unfair_lock_lock(&lock);
-        int result = trackpadCallbackImpl(device, data, nFingers, timestamp, frame);
+        int result = 0;
+        if (enAll && enTPAll)
+            result = trackpadCallbackImpl(device, data, nFingers, timestamp, frame);
         os_unfair_lock_unlock(&lock);
         return result;
     }
@@ -2075,7 +2073,6 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
 
 static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
     if (DEBUG && logLevel >= LOG_LEVEL_TRACE) NSLog(@"TrackpadCallback %p", device);
-    if (!enAll || !enTPAll) return 0;
     trackpadNFingers = nFingers;
     if (nFingers == 2) {
         twoFingersDistance = lenSqrF(data, 0, 1);
@@ -2094,13 +2091,6 @@ static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, 
     }
 
     static int thumbId = -1;
-    Finger *dataUnnormalized = (Finger *)malloc(sizeof(Finger) * nFingers);
-    for (int i = 0; i < nFingers; i++) {
-        dataUnnormalized[i] = data[i];
-        dataUnnormalized[i].px /= 1;
-        dataUnnormalized[i].py /= 1;
-    }
-
     if (nFingers == 0) {
         thumbId = -1;
     }
@@ -2109,7 +2099,7 @@ static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, 
         if (enCharRegTP) {
             // IMPORTANT : DO NOT CHANGE ORDER
             if (enTwoDrawing)
-                trackpadRecognizerTwo(dataUnnormalized, nFingers, timestamp);
+                trackpadRecognizerTwo(data, nFingers, timestamp);
             if (enOneDrawing)
                 trackpadRecognizerOne(data, nFingers, timestamp);
         }
@@ -2219,7 +2209,6 @@ static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, 
         }
     }
 
-    free(dataUnnormalized);
     return 0;
 }
 
@@ -2428,7 +2417,6 @@ static void gestureMagicMouseTwoFingers(Finger *data, int nFingers, double times
 
 
 static int gestureMagicMouseV(const Finger *data, int nFingers) {
-    int min = data[0].px > data[1].px;
     static CGFloat baseX, baseY, appX, appY;
     static CFTypeRef cWindow;
     static int type = 0, firstTouch = 1, reset = 0;
@@ -2438,6 +2426,7 @@ static int gestureMagicMouseV(const Finger *data, int nFingers) {
 
     if (cWindow == NULL) {
         if (nFingers == 2) {
+            int min = data[0].px > data[1].px;
             if (firstTouch) {
                 fing[0][0] = data[0].px;
                 fing[0][1] = data[0].py;
@@ -2799,11 +2788,14 @@ static int gestureMagicMouseOneFixOneTap(const Finger *data, int nFingers, doubl
 
 static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame);
 static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
+    if (!enAll || !enMMAll || nFingers < 0 || (nFingers && !data)) return 0;
     // Multiple devices of one family share the recognizer state machines.
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     @autoreleasepool {
         os_unfair_lock_lock(&lock);
-        int result = magicMouseCallbackImpl(device, data, nFingers, timestamp, frame);
+        int result = 0;
+        if (enAll && enMMAll)
+            result = magicMouseCallbackImpl(device, data, nFingers, timestamp, frame);
         os_unfair_lock_unlock(&lock);
         return result;
     }
@@ -2812,22 +2804,18 @@ static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, do
 static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
     int ignore = 0;
 
-    if (!enAll || !enMMAll) return 0;
-
     if (nFingers > 1) {
-        for (int i = 0; i < nFingers; i++) {
-            if (data[i].py < 0.3) {
+        for (int i = 0; i < nFingers;) {
+            if (data[i].py < 0.3 ||
+                ((data[i].px < 0.001 || data[i].px > 0.999) && data[i].size < 0.375)) {
                 data[i] = data[--nFingers];
+                continue; // Check the replacement contact as well.
             }
-
-            if ((data[i].px < 0.001 || data[i].px > 0.999) && data[i].size < 0.375000) {
-                data[i] = data[--nFingers];
-            }
-
             if (data[i].size > 5.5) {
                 ignore = 1;
                 break;
             }
+            i++;
         }
     }
 
@@ -2857,6 +2845,13 @@ static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers
 
 #pragma mark - Hardware Add/Remove Notifications
 
+static CFMutableArrayRef createDeviceList(void) CF_RETURNS_RETAINED;
+static CFMutableArrayRef createDeviceList(void) {
+    CFMutableArrayRef devices = MTDeviceCreateList();
+    // Keep an empty list ready for hot-plug notifications when no device is available.
+    return devices ?: CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+}
+
 - (void)addMultitouchDevice:(NSTimer*)theTimer {
     BOOL found = NO;
     NSMutableDictionary* dict = [theTimer userInfo];
@@ -2864,7 +2859,7 @@ static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers
     uint64_t newDeviceMultitouchID = [dict[@"Multitouch ID"] unsignedIntegerValue];
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Adding device: %"PRIu64", try %d", newDeviceMultitouchID, attemptMT);
 
-    CFMutableArrayRef tempDeviceList = MTDeviceCreateList();
+    CFMutableArrayRef tempDeviceList = createDeviceList();
 
     for (CFIndex i = 0; i < CFArrayGetCount(tempDeviceList); i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(tempDeviceList, i);
@@ -2934,23 +2929,10 @@ static int magicMouseCallbackImpl(MTDeviceRef device, Finger *data, int nFingers
 static void multitouchDeviceAdded(void* refCon, io_iterator_t iterator) {
     io_service_t newDevice;
     while ((newDevice = IOIteratorNext(iterator))) {
-        io_name_t devName;
         io_string_t pathName;
         CFTypeRef deviceIDRef;
-        int familyID;
         NSInteger deviceID = 0;
-
-        IORegistryEntryGetName(newDevice, devName);
-//        NSLog(@"Device's name = %s\n", devName);
         IORegistryEntryGetPath(newDevice, kIOServicePlane, pathName);
-//        NSLog(@"Device's path in IOService plane = %s\n", pathName);
-
-        deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, pathName, CFSTR("Family ID"), kCFAllocatorDefault, 0);
-        if (deviceIDRef != NULL) {
-            familyID = (int)[(NSString*)deviceIDRef integerValue];
-//            NSLog(@"Device's family ID = %@ -> %d", deviceIDRef, familyID);
-            CFRelease(deviceIDRef);
-        }
         deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, pathName, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
             deviceID = [(NSString*)deviceIDRef integerValue];
@@ -3254,9 +3236,15 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     CFMachPortRef eventTap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, 0, eventMask, CGEventCallback, NULL);
 
     if (eventTap != nil) {
-        CGEventTapEnable(eventTap, true);
         runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0);
+        if (!runLoopSource) {
+            CFMachPortInvalidate(eventTap);
+            CFRelease(eventTap);
+            return NULL;
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, kCFRunLoopCommonModes);
+        CFRelease(runLoopSource);
+        CGEventTapEnable(eventTap, true);
     }
 
     return eventTap;
@@ -3303,7 +3291,7 @@ CFMutableArrayRef deviceList;
         memcpy(mouseChars, chars, sizeof(chars));
 
         {
-            deviceList = MTDeviceCreateList();
+            deviceList = createDeviceList();
             for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
                 MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
                 int familyID;
@@ -3391,7 +3379,7 @@ CFMutableArrayRef deviceList;
     }
     CFRelease(deviceList);
     sleep(1);
-    deviceList = MTDeviceCreateList();
+    deviceList = createDeviceList();
     for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
         int familyID;
@@ -3819,7 +3807,7 @@ static void initChars() {
     setDegreeSpan(&chars[nChars].ds[c2++], 0, 20);
     setDegreeSpan(&chars[nChars].ds[c2++], 90, 20);
     setDegreeSpan(&chars[nChars].ds[c2++], -1, -1);
-    nChars++; c2 = 0;
+    nChars++;
     /*
      chars[nChars].ch = "Down-Left";
      setDegreeSpan(&chars[nChars].ds[c2++], -90, 20);

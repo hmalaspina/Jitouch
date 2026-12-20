@@ -26,6 +26,7 @@ static float magicMouseHeight = 800;
 
         gestureView = [[GestureView alloc] initWithFrame:[self frame]];
         [self setContentView:gestureView];
+        [gestureView release];
     }
     return self;
 }

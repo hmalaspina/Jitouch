@@ -7,8 +7,7 @@
 //  (see prefpane/JitouchPref.m 'change:' / 'mainViewDidLoad' and Base.lproj/JitouchPref.xib).
 //
 //  MRC (non-ARC): controls are autoreleased then retained by the view hierarchy.
-//  The window itself is intentionally not released: long-lived singleton,
-//  a small leak is preferred over an over-release crash.
+//  The controller retains its window across close and reopen.
 //
 
 #import "PrefsWindowController.h"
@@ -482,6 +481,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
     window.contentMinSize = NSMakeSize(700, 560);
     [self setWindow:window];
+    [window release];
 
     NSViewController *detail = [[[NSViewController alloc] init] autorelease];
     detail.view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(contentRect) - kSidebarWidth, NSHeight(contentRect))] autorelease];

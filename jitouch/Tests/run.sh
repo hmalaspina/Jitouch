@@ -5,7 +5,11 @@ cd "$(dirname "$0")/../Jitouch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 domain="com.jitouch.tests.$(uuidgen)"
-clang -I. -include Jitouch_Prefix.pch -Wno-deprecated-declarations -Wno-deprecated-implementations \
+flags=(-O0)
+if [[ ${1:-} == --sanitize ]]; then
+  flags+=(-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+fi
+clang "${flags[@]}" -I. -include Jitouch_Prefix.pch -Wno-deprecated-declarations -Wno-deprecated-implementations \
   -DJITOUCH_PREFERENCES_DOMAIN="\"$domain\"" \
   ../Tests/Regression.m Settings.m GestureCatalog.m PrefsWindowController.m \
   CursorView.m CursorWindow.m GestureView.m GestureWindow.m \

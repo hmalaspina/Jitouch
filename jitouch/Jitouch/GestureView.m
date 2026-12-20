@@ -94,7 +94,7 @@
 }
 
 - (void)setHintText:(const char*)str {
-    strcpy(hintText, str);
+    strlcpy(hintText, str ?: "", sizeof(hintText));
 }
 
 - (void)dealloc {

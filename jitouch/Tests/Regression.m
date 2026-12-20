@@ -1,5 +1,6 @@
 #import "Settings.h"
 #import "GestureCatalog.h"
+#import "GestureView.h"
 #import "PrefsWindowController.h"
 // Include the implementation to exercise the private callbacks without a live tap.
 #import "Gesture.m"
@@ -71,7 +72,7 @@ static void testMenuSync(void) {
     enAll = 1;
     TestMenuDelegate *delegate = [[[TestMenuDelegate alloc] init] autorelease];
     PrefsWindowController *controller = [PrefsWindowController sharedController];
-    [controller loadWindow];
+    @autoreleasepool { [controller loadWindow]; }
     NSSwitch *toggle = [controller valueForKey:@"swAll"];
     NSSlider *slider = [controller valueForKey:@"sdSensitivity"];
     assert(toggle.state && slider.enabled);
@@ -79,7 +80,9 @@ static void testMenuSync(void) {
     assert(!toggle.state && !slider.enabled && ![settings[@"enAll"] boolValue]);
     [delegate switchChange:nil];
     assert(toggle.state && slider.enabled && [settings[@"enAll"] boolValue]);
-    puts("PASS menu toggle synchronizes the open preferences controls");
+    @autoreleasepool { [controller.window close]; }
+    assert(controller.window.contentView && [controller valueForKey:@"swAll"] == toggle);
+    puts("PASS preferences controls synchronize with the menu and survive closing");
 }
 
 static NSArray *mappingTree(NSString *action) {
@@ -134,6 +137,68 @@ static void testWindows(void) {
     puts("PASS missing windows, own-process protection and window history keys");
 }
 
+static void testFrames(void) {
+    logLevel = 0;
+    enAll = enTPAll = enMMAll = 1;
+    enCharRegTP = enOneDrawing = enTwoDrawing = 1;
+    enMMHanded = 0;
+    for (int i = 0; i < 5000; i++) {
+        Finger hover[2] = {0};
+        trackpadCallback(NULL, hover, 2, i + 1, i);
+        assert(trackpadNFingers == 2);
+        trackpadCallback(NULL, NULL, 0, i + 1.5, i);
+        assert(!trackpadNFingers);
+    }
+    trackpadCallback(NULL, NULL, 2, 5002, 0);
+    assert(!trackpadNFingers);
+
+    Finger single = {0};
+    single.state = MTTouchStateTouching;
+    single.px = single.py = 0.5;
+    autoScrollFlag = 1;
+    trackpadCallback(NULL, &single, 1, 5003, 0);
+    assert(!autoScrollFlag);
+    trackpadCallback(NULL, NULL, 0, 5004, 0);
+    magicMouseCallback(NULL, &single, 1, 0, 0);
+    magicMouseCallback(NULL, NULL, 0, 0.5, 1);
+
+    // Every replacement for the first contact is also below the active region.
+    Finger edges[4] = {0};
+    for (int i = 0; i < 4; i++) edges[i].px = 0.5;
+    disableHorizontalScroll = 1;
+    magicMouseCallback(NULL, edges, 4, 1, 0);
+    assert(!disableHorizontalScroll && !middleClickFlag && !magicMouseThreeFingerFlag);
+    magicMouseCallback(NULL, NULL, 0, 2, 1);
+    magicMouseCallback(NULL, NULL, 1, 3, 2);
+    puts("PASS 10000 trackpad frames, missing data and consecutive invalid mouse contacts");
+}
+
+@interface TestKeyboard : KeyUtility {
+@public
+    int calls;
+    CGKeyCode last;
+}
+@end
+@implementation TestKeyboard
+- (void)simulatePhysicalKeyCode:(CGKeyCode)code ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd {
+    calls++;
+    last = code;
+}
+@end
+
+static void testKeyboardAndHints(void) {
+    TestKeyboard *keyboard = [[TestKeyboard alloc] init];
+    [keyboard simulateKeyCode:123 ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
+    [keyboard simulateKeyCode:128 ShftDown:NO CtrlDown:NO AltDown:NO CmdDown:NO];
+    assert(keyboard->calls == 1 && keyboard->last == 123);
+    [keyboard release];
+    GestureView *view = [[GestureView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [view setHintText:"a deliberately long hint that exceeds the fixed buffer"];
+    [view setHintText:NULL];
+    [view release];
+    puts("PASS keyboard layout bounds and long or missing hints");
+}
+
 int main(void) {
     @autoreleasepool {
         assert([(NSString *)appID hasPrefix:@"com.jitouch.tests."]);
@@ -142,6 +207,8 @@ int main(void) {
         testMenuSync();
         testConcurrentMappings();
         testWindows();
+        testFrames();
+        testKeyboardAndHints();
         CFPreferencesSetMultiple(NULL, (CFArrayRef)settings.allKeys, appID,
                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesAppSynchronize(appID);

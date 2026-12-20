@@ -13,13 +13,15 @@
 
 @implementation KeyUtility
 
-static CGKeyCode a[128];
+static CGKeyCode layout[128];
 
 static void languageChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    CGKeyCode a[128];
     for (int i = 0; i < 128; i++)
         a[i] = (CGKeyCode)i;
 
-    NSString *inputSource = (NSString*)TISGetInputSourceProperty(TISCopyCurrentKeyboardInputSource(), kTISPropertyLocalizedName);
+    TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
+    NSString *inputSource = source ? (NSString *)TISGetInputSourceProperty(source, kTISPropertyLocalizedName) : nil;
     if ([inputSource isEqualToString:@"Dvorak"] || [inputSource isEqualToString:@"Svorak"]) {
         a[13] = 43; //w -> ,
         a[12] = 7;  //q -> x
@@ -37,6 +39,17 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
         a[13] = 6;  //w -> z
         a[12] = 0;  //q -> a
     }
+    if (source) CFRelease(source);
+    @synchronized ([KeyUtility class]) {
+        memcpy(layout, a, sizeof(layout));
+    }
+}
+
+- (void)dealloc {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDistributedCenter(), self,
+                                       kTISNotifySelectedKeyboardInputSourceChanged, NULL);
+    [keyMap release];
+    [super dealloc];
 }
 
 - (id)init {
@@ -53,33 +66,15 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
 }
 
 - (void)simulateKeyCode:(CGKeyCode)code ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd {
-    // Modern replacement for the deprecated/unsupported CGPostKeyboardEvent.
-    // Modifiers are expressed as flags on the key event (reliable on recent macOS),
-    // instead of posting separate modifier key events.
-    CGEventFlags flags = 0;
-    if (shft) flags |= kCGEventFlagMaskShift;
-    if (ctrl) flags |= kCGEventFlagMaskControl;
-    if (alt)  flags |= kCGEventFlagMaskAlternate;
-    if (cmd)  flags |= kCGEventFlagMaskCommand;
-
-    CGKeyCode keyCode = a[code];
-
-    CGEventRef keyDown = CGEventCreateKeyboardEvent(NULL, keyCode, true);
-    CGEventSetFlags(keyDown, flags);
-    CGEventPost(kCGSessionEventTap, keyDown);
-    CFRelease(keyDown);
-
-    CGEventRef keyUp = CGEventCreateKeyboardEvent(NULL, keyCode, false);
-    CGEventSetFlags(keyUp, flags);
-    CGEventPost(kCGSessionEventTap, keyUp);
-    CFRelease(keyUp);
+    if (code >= sizeof(layout) / sizeof(layout[0])) return;
+    CGKeyCode mapped;
+    @synchronized ([KeyUtility class]) {
+        mapped = layout[code];
+    }
+    [self simulatePhysicalKeyCode:mapped ShftDown:shft CtrlDown:ctrl AltDown:alt CmdDown:cmd];
 }
 
-// C6a: physical-key variant of simulateKeyCode: — identical except the key
-// code is posted RAW, without the a[] layout remap. The a[] table exists for
-// the QWERTY-centric ACTION commands (simulateKey:); captured shortcuts store
-// raw key codes and must reproduce the physical keys pressed (on AZERTY the
-// remap inverted a/q and z/w). simulateKeyCode: itself is unchanged.
+// Captured shortcuts already use physical key codes.
 - (void)simulatePhysicalKeyCode:(CGKeyCode)code ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd {
     CGEventFlags flags = 0;
     if (shft) flags |= kCGEventFlagMaskShift;
@@ -88,14 +83,15 @@ static void languageChanged(CFNotificationCenterRef center, void *observer, CFSt
     if (cmd)  flags |= kCGEventFlagMaskCommand;
 
     CGEventRef keyDown = CGEventCreateKeyboardEvent(NULL, code, true);
-    CGEventSetFlags(keyDown, flags);
-    CGEventPost(kCGSessionEventTap, keyDown);
-    CFRelease(keyDown);
-
     CGEventRef keyUp = CGEventCreateKeyboardEvent(NULL, code, false);
-    CGEventSetFlags(keyUp, flags);
-    CGEventPost(kCGSessionEventTap, keyUp);
-    CFRelease(keyUp);
+    if (keyDown && keyUp) {
+        CGEventSetFlags(keyDown, flags);
+        CGEventSetFlags(keyUp, flags);
+        CGEventPost(kCGSessionEventTap, keyDown);
+        CGEventPost(kCGSessionEventTap, keyUp);
+    }
+    if (keyDown) CFRelease(keyDown);
+    if (keyUp) CFRelease(keyUp);
 }
 
 - (void) simulateKey:(NSString *)key ShftDown:(BOOL)shft CtrlDown:(BOOL)ctrl AltDown:(BOOL)alt CmdDown:(BOOL)cmd {
