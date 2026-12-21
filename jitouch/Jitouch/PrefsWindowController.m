@@ -949,6 +949,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
 
     // Keep the row alive if a settings notification arrives during a modal panel.
     NSArray *commands = [self commandsForOutlineView:outlineView];
+    if (!commands) return;
     BOOL isCommand = [sender isKindOfClass:[NSPopUpButton class]];
     id newValue = nil;
     NSString *filePath = nil;
@@ -1010,6 +1011,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     if (row < 0) return;
     NSDictionary *app = [outline itemAtRow:row];
     NSArray *commands = [self commandsForOutlineView:outline];
+    if (!commands) return;
     NSUInteger index = [commands indexOfObjectIdenticalTo:app];
     if (index == NSNotFound || ![app[@"Gestures"] count]) return;
     JTMappingEditor *editor = [[JTMappingEditor alloc] initWithCommands:commands];
@@ -1161,6 +1163,7 @@ static NSString *PrefsAppDisplayName(NSString *path) {
     NSDictionary *app = old ? [outlineView parentForItem:old] : [self targetAppForOutlineView:outlineView];
     if (!app) return;
     NSArray *commands = [self commandsForOutlineView:outlineView];
+    if (!commands) return;
     NSUInteger appIndex = [commands indexOfObjectIdenticalTo:app];
     if (appIndex == NSNotFound) return;
     NSArray *choices = [self unmappedGesturesForApp:app device:device];

@@ -88,7 +88,7 @@ NSRunningApplication *applicationForElement(AXUIElementRef element);
 NSString *nameOfAxui(AXUIElementRef element);
 CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) CF_RETURNS_RETAINED;
 BOOL tabSelectionActive(unsigned session);
-CFTypeRef axuiUnderMouse(void);
+CFTypeRef axuiUnderMouse(void) CF_RETURNS_RETAINED;
 BOOL isMouseOnEmptySpace(void);
 NSString* commandForGesture(NSString *gesture, int device);
 dispatch_queue_t commandQueue(void);

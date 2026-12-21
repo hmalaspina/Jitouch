@@ -269,7 +269,6 @@ NSString *nameOfAxui(AXUIElementRef element) {
     return app.localizedName ?: app.executableURL.lastPathComponent;
 }
 
-CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) CF_RETURNS_RETAINED;
 CFTypeRef activateWindowAtPosition(CGFloat x, CGFloat y) {
     AXUIElementRef element = NULL;
     if (!systemWideElement ||
