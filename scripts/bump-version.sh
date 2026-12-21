@@ -1,13 +1,24 @@
 #!/bin/bash
-set -Eeuo pipefail
+set -euo pipefail
+cd "$(dirname "$0")/.."
 
-CURRENT_PROJECT_VERSION="$1"  # e.g. 2.75
-
-[[ -z "$(git diff --staged)" ]] || { echo "git has staged changes; will not bump version"; exit 1; }
-[[ "${CURRENT_PROJECT_VERSION::1}" != "v" && "${CURRENT_PROJECT_VERSION::1}" != "V" ]] || { echo "using version name without v"; CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:1}"; }
-
-sed -E -i '' "s/([_\s])VERSION = \"?[-0-9A-Za-z.]*\"?;$/\1VERSION = \"$CURRENT_PROJECT_VERSION\";/g" jitouch/Jitouch/Jitouch.xcodeproj/project.pbxproj
-
-git add jitouch/Jitouch/Jitouch.xcodeproj/project.pbxproj
-git commit -m "Bump version: $CURRENT_PROJECT_VERSION"
-git tag -s "v$CURRENT_PROJECT_VERSION" -m "Jitouch v$CURRENT_PROJECT_VERSION"
+version=${1:-}
+version=${version#[vV]}
+if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+  echo "Usage: $0 2.82.2" >&2
+  exit 2
+fi
+project=jitouch/Jitouch/Jitouch.xcodeproj/project.pbxproj
+if ! git diff --cached --quiet || ! git diff --quiet -- "$project"; then
+  echo "Commit staged changes and project edits before bumping the version." >&2
+  exit 1
+fi
+if git show-ref --verify --quiet "refs/tags/v$version"; then
+  echo "Tag v$version already exists." >&2
+  exit 1
+fi
+# Only edit bundle versions. SWIFT_VERSION controls the language mode.
+sed -E -i '' "s/^([[:space:]]*(CURRENT_PROJECT_VERSION|MARKETING_VERSION) = ).*;$/\\1\"$version\";/" "$project"
+git add -- "$project"
+git commit -m "Bump version to $version"
+git tag -s "v$version" -m "Jitouch v$version"
