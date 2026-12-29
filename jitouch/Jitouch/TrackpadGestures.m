@@ -16,11 +16,14 @@ static float cosineBetweenVectors(float v0x, float v0y, float v1x, float v1y) {
 }
 
 void turnOffTrackpad(void) {
+    inputState.oneFixTapGeneration++;
     inputState.trackpadNFingers = 0;
     inputState.trackpadClicked = 0;
     inputState.trackpadHasTwoFingers = NO;
     inputState.lastTwoFingerTime = 0;
     inputState.lastThreeFingerTime = 0;
+    inputState.lastStrokeScrollTime = 0;
+    inputState.strokePointerUntil = 0;
     inputState.autoScrollFlag = 0;
     inputState.moveResizeFlag = inputState.shouldExitMoveResize = 0;
 }
@@ -612,67 +615,96 @@ static void gestureTrackpadThreeFingerTap(const Finger *data, int nFingers, doub
     }
 }
 
-static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double timestamp) {
-    static double sttime = -1;
-    static float fing[2][2];
-    static int step = 0;
-    static double restTime = -1;
-    static int fixId;
-    static float avgx, avgy;
+// Only the trackpad callback accesses this state, under trackpadLock.
+static struct {
+    enum { TapIdle, TapAnchored, TapTouching, TapConfirming } phase;
+    MTDeviceRef device;
+    unsigned generation;
+    int anchorID, tapID;
+    MTPoint anchor, tap;
+    double anchorSince, tapStart, confirmAt;
+    BOOL firm, left;
+} oneFix;
 
-    if (nFingers == 0) {
-        restTime = -1;
+static void gestureTrackpadOneFixOneTap(MTDeviceRef device, const Finger *data, int nFingers, double timestamp) {
+    const double leadTime = 0.060;
+    const double confirmTime = 0.030;
+    unsigned generation = inputState.oneFixTapGeneration;
+    if (oneFix.device != device || oneFix.generation != generation)
+        oneFix.phase = TapIdle;
+
+    if (nFingers == 0 || nFingers > 2) {
+        oneFix.phase = TapIdle;
+        return;
     }
 
-    if (step == 0 && nFingers == 1) {
-        step = 1;
-        fixId = data[0].identifier;
-        sttime = -1;
-        if (restTime < 0)
-            restTime = timestamp;
-    } else if (step == 1) {
-        if (nFingers == 2) {
-            if (timestamp - restTime >= 0.06 && (!enCharRegTP || fabs(data[0].px - data[1].px) <= charRegIndexRingDistance) &&
-                lenSqr(data[0].px, data[0].py, data[1].px, data[1].py) < 0.15) {
-                if (sttime < 0)
-                    sttime = timestamp;
-                if ((data[0].identifier == fixId || data[0].size > stvt / 10) &&
-                   (data[1].identifier == fixId || data[1].size > stvt / 10)) {
-                    step = 2;
-                    avgx = (data[0].px + data[1].px) / 2;
-                    avgy = (data[0].py + data[1].py) / 2;
-                    fing[0][0] = data[0].px;
-                    fing[0][1] = data[0].py;
-                    fing[1][0] = data[1].px;
-                    fing[1][1] = data[1].py;
-                }
-            } else
-                step = 0;
-        } else if (nFingers == 1) {
-            sttime = -1;
-            fixId = data[0].identifier;
-        } else
-            step = 0;
-    } else if (step == 2) {
-        if (nFingers == 1) {
-            if (timestamp - sttime > clickSpeed) {
-                step = 0;
-            } else {
-                if (data[0].identifier == fixId) {
-                    if (enHanded ^ (avgy - data[0].py < data[0].px - avgx))
-                        dispatchCommand(@"One-Fix Left-Tap", TRACKPAD);
-                    else
-                        dispatchCommand(@"One-Fix Right-Tap", TRACKPAD);
-                }
-            }
-            step = 0;
-        } else if (nFingers == 2) {
-            if (lenSqr(data[0].px, data[0].py, fing[0][0], fing[0][1]) > 0.001 || lenSqr(data[1].px, data[1].py, fing[1][0], fing[1][1]) > 0.001)
-                step = 0;
-        } else {
-            step = 0;
+    if (nFingers == 1) {
+        if (data[0].state == MTTouchStateBreakTouch) {
+            oneFix.phase = TapIdle;
+            return;
         }
+        if (oneFix.phase == TapIdle || data[0].identifier != oneFix.anchorID) {
+            oneFix.phase = TapAnchored;
+            oneFix.device = device;
+            oneFix.generation = generation;
+            oneFix.anchorID = data[0].identifier;
+            oneFix.anchorSince = timestamp;
+            return;
+        }
+        if (oneFix.phase == TapAnchored) return;
+        if (lenSqr(data[0].px, data[0].py, oneFix.anchor.x, oneFix.anchor.y) > 0.001) {
+            oneFix.phase = TapIdle;
+            return;
+        }
+
+        // A two-finger tap often ends with a few frames of just one contact.
+        // Confirm only if the original anchor stays down on its own.
+        if (oneFix.phase == TapTouching) {
+            if (!oneFix.firm || timestamp - oneFix.tapStart > clickSpeed) {
+                oneFix.phase = TapIdle;
+                return;
+            }
+            oneFix.phase = TapConfirming;
+            oneFix.confirmAt = timestamp + confirmTime;
+        } else if (timestamp >= oneFix.confirmAt) {
+            oneFix.phase = TapAnchored;
+            if (oneFix.generation == inputState.oneFixTapGeneration)
+                dispatchCommand(oneFix.left ? @"One-Fix Left-Tap" : @"One-Fix Right-Tap", TRACKPAD);
+        }
+        return;
     }
+
+    // The driver can reorder contacts between frames.
+    int fixed = data[0].identifier == oneFix.anchorID ? 0 : 1;
+    const Finger *anchor = &data[fixed];
+    const Finger *tap = &data[1 - fixed];
+    if (oneFix.phase == TapIdle || oneFix.phase == TapConfirming ||
+        anchor->identifier != oneFix.anchorID || anchor->state == MTTouchStateBreakTouch ||
+        tap->identifier == oneFix.anchorID) {
+        oneFix.phase = TapIdle;
+        return;
+    }
+    if (oneFix.phase == TapAnchored) {
+        if (timestamp - oneFix.anchorSince < leadTime ||
+            (enCharRegTP && fabs(anchor->px - tap->px) > charRegIndexRingDistance) ||
+            lenSqrF(data, 0, 1) >= 0.15) {
+            oneFix.phase = TapIdle;
+            return;
+        }
+        oneFix.phase = TapTouching;
+        oneFix.tapStart = timestamp;
+        oneFix.tapID = tap->identifier;
+        oneFix.anchor = anchor->normalized.pos;
+        oneFix.tap = tap->normalized.pos;
+        oneFix.firm = NO;
+        oneFix.left = enHanded ^ (tap->py - anchor->py < anchor->px - tap->px);
+    } else if (tap->identifier != oneFix.tapID ||
+               lenSqr(anchor->px, anchor->py, oneFix.anchor.x, oneFix.anchor.y) > 0.001 ||
+               lenSqr(tap->px, tap->py, oneFix.tap.x, oneFix.tap.y) > 0.001) {
+        oneFix.phase = TapIdle;
+        return;
+    }
+    if (tap->size > stvt / 10) oneFix.firm = YES;
 }
 
 static BOOL mouseIsOverBrowser(void) {
@@ -1230,11 +1262,13 @@ static int trackpadCallbackImpl(MTDeviceRef device, Finger *data, int nFingers, 
             for (int i = 0; i < nFingers; i++)
                 data[i].px = 1 - data[i].px;
 
-        if (!gestureTrackpadMoveResize(data, nFingers, timestamp)) {
+        BOOL moving = gestureTrackpadMoveResize(data, nFingers, timestamp);
+        if (moving || inputState.isTrackpadRecognizing) oneFix.phase = TapIdle;
+        if (!moving) {
             if (!inputState.isTrackpadRecognizing) {
                 gestureTrackpadAutoScroll(data, nFingers, timestamp);
 
-                gestureTrackpadOneFixOneTap(data, nFingers, timestamp);
+                gestureTrackpadOneFixOneTap(device, data, nFingers, timestamp);
 
                 gestureTrackpadThreeFingerTap(data, nFingers, timestamp);
 

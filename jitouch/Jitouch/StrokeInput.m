@@ -307,10 +307,13 @@ void trackpadRecognizerOne(const Finger *data, int nFingers, double timestamp) {
 void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp) {
     static float lpos[2];
     static int step = 0;
+    static int contactIDs[2], remainingID;
+    static BOOL holdingLastFinger;
     static unsigned previousGeneration;
     unsigned generation = inputState.gestureGeneration;
     if (generation != previousGeneration) {
         step = 0;
+        holdingLastFinger = NO;
         previousGeneration = generation;
     }
     static const float dst = 0.0002;
@@ -323,6 +326,16 @@ void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp) {
     static double hintTime;
     static int distCounter = 0;
     float x, y;
+
+    // Renew only from contact frames. A missed lift or unplugged trackpad
+    // must never leave the session's pointer blocked.
+    const double pointerTimeout = 0.100;
+    if (holdingLastFinger) {
+        double now = inputTime();
+        holdingLastFinger = nFingers == 1 && data[0].identifier == remainingID &&
+                            data[0].state == MTTouchStateTouching && now < inputState.strokePointerUntil;
+        inputState.strokePointerUntil = holdingLastFinger ? now + pointerTimeout : 0;
+    }
 
     if (step == 0 && nFingers < 2) {
         step = 1;
@@ -340,6 +353,9 @@ void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp) {
                 y = (data[0].py + data[1].py) / 2;
 
                 step = 3;
+                contactIDs[0] = data[0].identifier;
+                contactIDs[1] = data[1].identifier;
+                inputState.strokePointerUntil = inputTime() + pointerTimeout;
                 inputState.isTrackpadRecognizing = 2;
                 lpos[0] = x;
                 lpos[1] = y;
@@ -369,10 +385,18 @@ void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp) {
 
         if (nFingers != 2 || inputState.cancelTrackpadRecognition) {
             step = 0;
+            holdingLastFinger = !inputState.cancelTrackpadRecognition && distCounter == -1 &&
+                nFingers == 1 && data[0].state == MTTouchStateTouching &&
+                (data[0].identifier == contactIDs[0] || data[0].identifier == contactIDs[1]);
+            if (holdingLastFinger) remainingID = data[0].identifier;
+            inputState.strokePointerUntil = holdingLastFinger ? inputTime() + pointerTimeout : 0;
             @autoreleasepool {
                 if (!inputState.cancelTrackpadRecognition && distCounter == -1) {
                     if (nFingers != 3) {
                         NSString *command = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
+                        // Arm before clearing isTrackpadRecognizing. Quartz can deliver
+                        // the last scroll deltas after the contact callback finishes.
+                        inputState.lastStrokeScrollTime = inputTime();
                         dispatchCommandForGeneration(command, CHARRECOGNITION, generation);
                     }
                 }
@@ -384,6 +408,7 @@ void trackpadRecognizerTwo(const Finger *data, int nFingers, double timestamp) {
             inputState.isTrackpadRecognizing = 0;
 
         } else {
+            inputState.strokePointerUntil = inputTime() + pointerTimeout;
             if (hintTime > 0 && timestamp - hintTime >= hintWaitTime) {
                 NSString *hint = [trackpadStroke resultWithDeltaY:lpos[1] - firstY width:right - left height:top - bottom];
                 updateTrackpadDrawing(generation, ^{ [gestureWindow setHintText:hint]; });

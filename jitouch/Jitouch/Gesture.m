@@ -234,10 +234,44 @@ static void multitouchDeviceRemoved(void* refCon, io_iterator_t iterator) {
 
 #pragma mark - CGEventCallback
 
+static BOOL suppressStrokeScroll(CGEventRef event) {
+    if (inputState.isTrackpadRecognizing) return YES;
+    double last = inputState.lastStrokeScrollTime;
+    if (!last || !enTPAll || !enCharRegTP) return NO;
+
+    // Match the tail of a two-finger drawing, including its momentum. A
+    // missing momentum-end event must not leave the filter armed indefinitely.
+    double now = inputTime();
+    int64_t phase = CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase);
+    int64_t momentum = CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase);
+    BOOL fresh = !momentum && (phase & (kCGScrollPhaseBegan | kCGScrollPhaseMayBegin));
+    if (fresh || now - last > 0.120) {
+        atomic_compare_exchange_strong(&inputState.lastStrokeScrollTime, &last, 0);
+        return NO;
+    }
+
+    // A physical wheel or Jitouch's side scrolling is a separate input.
+    if (!momentum && !phase && (inputState.autoScrollFlag ||
+        !CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous))) return NO;
+
+    // ScrollEnded can precede MomentumBegin. Only the end of inertia is
+    // final. Never overwrite a newer stroke or a reset from another thread.
+    if (momentum) {
+        double next = momentum == kCGMomentumScrollPhaseEnd ? 0 : now;
+        atomic_compare_exchange_strong(&inputState.lastStrokeScrollTime, &last, next);
+    }
+    return YES;
+}
+
 static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     // Keep tap recovery alive while disabled, but leave all input untouched.
     if (!enAll && type != kCGEventTapDisabledByTimeout && type != kCGEventTapDisabledByUserInput)
         return event;
+
+    // A native secondary click takes priority over One-Fix Left/Right-Tap.
+    // Leave the event on its normal path, including mouse drawing if enabled.
+    if (enTPAll && (type == kCGEventRightMouseDown || type == kCGEventRightMouseUp))
+        inputState.oneFixTapGeneration++;
 
     if (enTPAll && type == kCGEventLeftMouseDown) {
         double timeInterval = inputTime() - inputState.lastTwoFingerTime;
@@ -339,7 +373,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         }
 
     } else if (type == kCGEventScrollWheel) {
-        if (inputState.magicMouseThreeFingerFlag || inputState.isTrackpadRecognizing)
+        if (inputState.magicMouseThreeFingerFlag || suppressStrokeScroll(event))
             return NULL;
         else if (inputState.autoScrollFlag) {
             int64_t sc = CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis1);
@@ -350,11 +384,15 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         else if ((inputState.trackpadNFingers == 3 || inputState.trackpadNFingers == 4) && inputState.simulating == MIDDLEBUTTONDOWN)
             return NULL;
     } else if (type == kCGEventMouseMoved) {
+        double pointerUntil = inputState.strokePointerUntil;
         if (inputState.quickTabSwitching) {
             requestTabSelection();
         } else if (inputState.simulating == MIDDLEBUTTONDOWN) {
             CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, 2);
             CGEventSetType(event, kCGEventOtherMouseDragged);
+        } else if (pointerUntil && enTPAll && enCharRegTP && enTwoDrawing && !inputState.moveResizeFlag &&
+                   inputState.isTrackpadRecognizing != 1 && inputTime() < pointerUntil) {
+            return NULL;
         }
     } else if (type == kCGEventLeftMouseDragged || type == kCGEventRightMouseDragged) {
         if (inputState.simulating == MIDDLEBUTTONDOWN) {

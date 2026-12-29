@@ -7,6 +7,7 @@
 JTStrokeRecognizer *JTMouseRecognizerForTesting(void);
 BOOL JTMouseStrokeCancelled(void);
 BOOL JTHasHintTimer(void);
+extern void (^JTTestGestureHandler)(NSString *, int);
 #import <assert.h>
 
 static void testPreferences(void) {
@@ -154,6 +155,234 @@ static void testDisabledInput(void) {
     turnOffGestures();
     CFRelease(event);
     puts("PASS input filtering: disabled, re-enabled and trackpad disabled");
+}
+
+// The driver can report one finger for a few frames at either end of
+// a two-finger click. Feed both the contact stream and the native event tap.
+static Finger tapContact(int identifier, BOOL right) {
+    Finger contact = { .identifier = identifier, .state = MTTouchStateTouching, .size = 1 };
+    contact.px = right ? 0.58 : 0.42;
+    contact.py = 0.5;
+    return contact;
+}
+
+static void tapFrame(double time, int count, BOOL tapOnLeft) {
+    Finger fingers[] = {tapContact(1, tapOnLeft), tapContact(2, !tapOnLeft)};
+    trackpadCallback(NULL, fingers, count, time, 0);
+}
+
+static void secondaryClick(void) {
+    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, CGPointZero, kCGMouseButtonRight);
+    assert(event);
+    assert(CGEventCallback(NULL, kCGEventRightMouseDown, event, NULL) == event);
+    assert(CGEventGetType(event) == kCGEventRightMouseDown);
+    CGEventSetType(event, kCGEventRightMouseUp);
+    assert(CGEventCallback(NULL, kCGEventRightMouseUp, event, NULL) == event);
+    assert(CGEventGetType(event) == kCGEventRightMouseUp);
+    CFRelease(event);
+}
+
+static void testTrackpadSecondaryClick(void) {
+    enAll = enTPAll = 1;
+    enCharRegTP = enCharRegMM = enHanded = 0;
+    NSMutableArray *recognized = [NSMutableArray array];
+    JTTestGestureHandler = ^(NSString *gesture, int device) {
+        assert(device == TRACKPAD);
+        [recognized addObject:gesture];
+    };
+    for (int left = 0; left <= 1; left++) {
+        enHanded = 0;
+        // A physical click can arrive before or after the second finger lifts.
+        for (int late = 0; late <= 1; late++) {
+            tapFrame(1.00, 1, left);
+            tapFrame(1.10, 2, left);
+            if (!late) secondaryClick();
+            tapFrame(1.18, 1, left);
+            if (late) {
+                tapFrame(1.209, 1, left);
+                secondaryClick();
+            }
+            tapFrame(1.26, 1, left);
+            tapFrame(1.30, 0, left);
+            assert(!recognized.count);
+        }
+
+        // Tap-to-click with slightly staggered releases and no button event yet.
+        tapFrame(2.00, 1, left);
+        tapFrame(2.08, 2, left);
+        tapFrame(2.15, 1, left);
+        tapFrame(2.178, 1, left);
+        tapFrame(2.179, 0, left);
+        secondaryClick();
+        assert(!recognized.count);
+
+        // A replacement contact must not inherit the previous finger's rest time.
+        tapFrame(2.30, 1, left);
+        Finger replacement = tapContact(3, left);
+        trackpadCallback(NULL, &replacement, 1, 2.40, 0);
+        Finger pair[] = {replacement, tapContact(2, !left)};
+        trackpadCallback(NULL, pair, 2, 2.41, 0);
+        trackpadCallback(NULL, &replacement, 1, 2.48, 0);
+        trackpadCallback(NULL, &replacement, 1, 2.55, 0);
+        tapFrame(2.60, 0, left);
+        assert(!recognized.count);
+
+        // A settings change or calibration must cancel the pending action.
+        tapFrame(2.70, 1, left);
+        tapFrame(2.80, 2, left);
+        tapFrame(2.87, 1, left);
+        turnOffTrackpad();
+        tapFrame(2.95, 1, left);
+        tapFrame(2.99, 0, left);
+        assert(!recognized.count);
+
+        // Repeated deliberate taps while the same finger stays down.
+        tapFrame(3.00, 1, left);
+        for (int i = 0; i < 2; i++) {
+            double t = 3.12 + i * 0.16;
+            tapFrame(t, 2, left);
+            Finger reversed[] = {tapContact(2, !left), tapContact(1, left)};
+            trackpadCallback(NULL, reversed, 2, t + 0.03, 0);
+            double lifted = t + 0.06;
+            tapFrame(lifted, 1, left);
+            tapFrame(lifted + 0.029, 1, left);
+            assert(recognized.count == i);
+            tapFrame(lifted + 0.030, 1, left);
+            assert(recognized.count == i + 1);
+            tapFrame(t + 0.12, 1, left);
+        }
+        tapFrame(3.6, 0, left);
+        NSString *expected = left ? @"One-Fix Left-Tap" : @"One-Fix Right-Tap";
+        assert(([recognized isEqual:@[expected, expected]]));
+        [recognized removeAllObjects];
+
+        enHanded = 1;
+        tapFrame(4.00, 1, left);
+        tapFrame(4.12, 2, left);
+        tapFrame(4.18, 1, left);
+        tapFrame(4.24, 1, left);
+        tapFrame(4.30, 0, left);
+        assert([recognized isEqual:@[expected]]);
+        [recognized removeAllObjects];
+    }
+    JTTestGestureHandler = nil;
+    turnOffGestures();
+    [Settings applyScalarSettings];
+    puts("PASS trackpad: native secondary clicks, staggered releases and deliberate taps on either side");
+}
+
+static BOOL scrollBlocked(CGScrollPhase phase, CGMomentumScrollPhase momentum, BOOL continuous) {
+    CGEventRef event = CGEventCreateScrollWheelEvent(NULL, continuous ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine, 2, -8, 3);
+    assert(event);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventIsContinuous, continuous);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventScrollPhase, phase);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventMomentumPhase, momentum);
+    BOOL blocked = CGEventCallback(NULL, kCGEventScrollWheel, event, NULL) == NULL;
+    CFRelease(event);
+    return blocked;
+}
+
+static BOOL pointerBlocked(void) {
+    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(42, 84), kCGMouseButtonLeft);
+    assert(event);
+    BOOL blocked = CGEventCallback(NULL, kCGEventMouseMoved, event, NULL) == NULL;
+    CFRelease(event);
+    return blocked;
+}
+
+static void drawTrackpadT(void) {
+    Finger pair[] = {tapContact(1, NO), tapContact(2, YES)};
+    pair[0].px = 0.20;
+    pair[1].px = 0.60;
+    trackpadRecognizerTwo(NULL, 0, 1);
+    assert(!pointerBlocked());
+    trackpadRecognizerTwo(pair, 2, 1.01);
+    assert(inputState.isTrackpadRecognizing == 2);
+    assert(pointerBlocked());
+    assert(scrollBlocked(kCGScrollPhaseBegan, 0, YES));
+    for (int i = 0; i < 12; i++) {
+        for (int j = 0; j < 2; j++) {
+            if (i < 6) pair[j].px += 0.025;
+            else pair[j].py -= 0.025;
+        }
+        trackpadRecognizerTwo(pair, 2, 1.02 + i * 0.01);
+    }
+    assert(scrollBlocked(kCGScrollPhaseChanged, 0, YES));
+    trackpadRecognizerTwo(pair, 1, 1.14);
+    assert(!inputState.isTrackpadRecognizing);
+    assert(pointerBlocked());
+}
+
+static void testStrokeInputFiltering(void) {
+    initializeStrokeInput();
+    enAll = enTPAll = enCharRegTP = enTwoDrawing = 1;
+    charRegIndexRingDistance = 0.33;
+    __block int commands = 0;
+    JTTestGestureHandler = ^(NSString *gesture, int device) {
+        assert(device == CHARRECOGNITION && [gesture isEqual:@"T"]);
+        commands++;
+    };
+    drawTrackpadT();
+    assert(commands == 1);
+    Finger remaining = tapContact(1, NO);
+    trackpadRecognizerTwo(&remaining, 1, 1.15);
+    assert(pointerBlocked());
+    trackpadRecognizerTwo(NULL, 0, 1.16);
+    assert(!pointerBlocked());
+    assert(scrollBlocked(kCGScrollPhaseChanged, 0, YES));
+    assert(scrollBlocked(kCGScrollPhaseEnded, 0, YES));
+    assert(!scrollBlocked(0, 0, NO));
+    assert(scrollBlocked(0, kCGMomentumScrollPhaseBegin, YES));
+    assert(scrollBlocked(0, kCGMomentumScrollPhaseContinue, YES));
+    assert(scrollBlocked(0, kCGMomentumScrollPhaseEnd, YES));
+    assert(!scrollBlocked(0, 0, YES));
+
+    drawTrackpadT();
+    Finger replacement = tapContact(3, YES);
+    trackpadRecognizerTwo(&replacement, 1, 1.15);
+    assert(!pointerBlocked());
+    assert(scrollBlocked(0, 0, YES));
+    assert(!scrollBlocked(kCGScrollPhaseBegan, 0, YES));
+    assert(!scrollBlocked(kCGScrollPhaseChanged, 0, YES));
+    assert(!scrollBlocked(0, kCGMomentumScrollPhaseBegin, YES));
+
+    // Lost phase markers must not block later scrolling.
+    inputState.lastStrokeScrollTime = inputTime() - 0.5;
+    assert(!scrollBlocked(0, kCGMomentumScrollPhaseContinue, YES));
+    assert(!inputState.lastStrokeScrollTime);
+    inputState.lastStrokeScrollTime = inputTime();
+    assert(!scrollBlocked(kCGScrollPhaseMayBegin, 0, YES));
+    assert(!scrollBlocked(0, 0, YES));
+
+    drawTrackpadT();
+    turnOffGestures();
+    assert(!pointerBlocked());
+    assert(!scrollBlocked(0, kCGMomentumScrollPhaseContinue, YES));
+    assert(commands == 3);
+
+    Finger pair[] = {tapContact(1, NO), tapContact(2, YES)};
+    pair[0].px = 0.20;
+    trackpadRecognizerTwo(NULL, 0, 2);
+    trackpadRecognizerTwo(pair, 2, 2.01);
+    assert(pointerBlocked());
+    inputState.cancelTrackpadRecognition = 1;
+    trackpadRecognizerTwo(pair, 1, 2.02);
+    assert(!pointerBlocked());
+    trackpadRecognizerTwo(NULL, 0, 2.03);
+    trackpadRecognizerTwo(pair, 2, 2.04);
+    trackpadRecognizerTwo(pair, 1, 2.05);
+    assert(!pointerBlocked() && commands == 3); // no drawing, just a wide tap
+
+    drawTrackpadT();
+    inputState.strokePointerUntil = inputTime() - 0.1;
+    assert(!pointerBlocked());
+    trackpadRecognizerTwo(&remaining, 1, 1.30);
+    assert(!pointerBlocked() && commands == 4);
+    turnOffGestures();
+    JTTestGestureHandler = nil;
+    releaseStrokeInput();
+    [Settings applyScalarSettings];
+    puts("PASS trackpad T: pointer hold through staggered release, new contact, scroll, momentum and reset");
 }
 
 static JTSettingsModel *modelFor(PrefsWindowController *controller) {
@@ -934,6 +1163,8 @@ int main(int argc, const char *argv[]) {
         testRecognition();
         testCancelledDrawing();
         testDisabledInput();
+        testTrackpadSecondaryClick();
+        testStrokeInputFiltering();
         testMenuSync();
         testLaunchAtLogin();
         testAccessibilityHelp();

@@ -49,8 +49,12 @@ typedef struct {
     // distance between two fingers to suppress left click in next/prev tab gesture
     _Atomic(float) twoFingersDistance;
     _Atomic(BOOL) trackpadHasTwoFingers;
+    // The event tap can cancel a pending one-finger tap without taking the contact lock.
+    _Atomic(unsigned) oneFixTapGeneration;
     _Atomic(double) lastTwoFingerTime;
     _Atomic(double) lastThreeFingerTime;
+    _Atomic(double) lastStrokeScrollTime;
+    _Atomic(double) strokePointerUntil;
     _Atomic(int) trigger;
 
     _Atomic(int) disableHorizontalScroll;

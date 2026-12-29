@@ -429,7 +429,17 @@ dispatch_queue_t commandQueue(void) {
     return queue;
 }
 
+#ifdef JITOUCH_TESTS
+void (^JTTestGestureHandler)(NSString *, int);
+#endif
+
 void dispatchCommandForGeneration(NSString *gesture, int device, unsigned generation) {
+#ifdef JITOUCH_TESTS
+    if (JTTestGestureHandler) {
+        JTTestGestureHandler(gesture, device);
+        return;
+    }
+#endif
     dispatch_async(commandQueue(), ^{
         if (generation != inputState.gestureGeneration || !enAll || (device == TRACKPAD && !enTPAll) || (device == MAGICMOUSE && !enMMAll)) return;
         NSDate *start = [NSDate date];
